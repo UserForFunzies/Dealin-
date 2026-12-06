@@ -1,3 +1,58 @@
-# Dealin
+# Dope Wars: Street Hustle
 
-A browser remake of the classic Dope Wars trading game.
+A browser remake of the classic Dope Wars trading game. You start in the Bronx owing the loan shark $5,500 at 10% interest a day. You have 30 days to buy low, sell high, pay him back, and get rich.
+
+## Features
+
+- 6 neighborhoods and 6 drugs with random daily prices, plus price spikes and crashes
+- Loan shark (borrow/repay) and bank (deposit/withdraw, 3% daily interest) in the Bronx
+- Gun shop in Brooklyn and a doctor in Manhattan
+- Police encounters: run, fight (needs guns), or surrender your stash
+- Random events: muggings, the shark's goons, found stashes, coat and gun offers
+- Coat capacity limits what you carry; guns take space too
+- Auto-save and a local top-10 high score table (browser `localStorage`)
+- Art generated with the OpenAI Images API (`gpt-image-2`)
+
+## Project layout
+
+```
+public/            static site (served as-is, no build step)
+  index.html
+  css/style.css
+  js/data.js       drugs, locations, tuning constants
+  js/game.js       game rules (no DOM, runs in Node too)
+  js/ui.js         rendering, modals, event flow
+  assets/*.webp    generated art
+tools/generate-assets.mjs   regenerates art via OpenAI
+Dockerfile, nginx.conf, fly.toml   Fly.io hosting
+```
+
+## Run locally
+
+```sh
+cd public && python3 -m http.server 8000
+# open http://localhost:8000
+```
+
+## Regenerate art
+
+The key is only used at build time on your machine. It is never shipped to the browser.
+
+```sh
+OPENAI_API_KEY=sk-... node tools/generate-assets.mjs           # only missing images
+OPENAI_API_KEY=sk-... node tools/generate-assets.mjs --force cops shark   # redo specific images
+```
+
+Prompts live in `tools/generate-assets.mjs`.
+
+## Deploy to Fly.io
+
+```sh
+fly auth login            # or set FLY_API_TOKEN
+fly launch --no-deploy --copy-config   # first time only; pick a unique app name if asked
+fly deploy
+```
+
+## Tuning
+
+Balance numbers (interest, starting cash, prices, police risk) are in `public/js/data.js` and `public/js/game.js`.

@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dope Wars: Street Hustle</title>
+  <meta name="description" content="Buy low, sell high, beat the loan shark's interest and dodge the cops. A browser remake of the classic Dope Wars." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:wght@400;600&display=swap" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Title screen -->
+  <section id="title-screen" class="screen" style="background-image: url('assets/title.webp')">
+    <div class="title-card">
+      <h1>Dope Wars</h1>
+      <p class="tagline">Street Hustle</p>
+      <p class="intro">You owe the loan shark <strong>$5,500</strong> at 10% interest a day. You have 30 days to pay it back and get rich. Buy low, sell high, and stay ahead of the cops.</p>
+      <label class="name-field">Your name
+        <input id="player-name" maxlength="16" placeholder="Player" autocomplete="off" />
+      </label>
+      <div class="title-buttons">
+        <button id="btn-new" class="btn primary">New game</button>
+        <button id="btn-continue" class="btn" hidden>Continue</button>
+        <button id="btn-howto" class="btn ghost">How to play</button>
+      </div>
+      <div class="scores">
+        <h2>High scores</h2>
+        <ol id="highscores"></ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main game -->
+  <section id="game-screen" class="screen" hidden>
+    <header class="stats">
+      <div class="stat"><span>Day</span><b id="s-day"></b></div>
+      <div class="stat"><span>Cash</span><b id="s-cash"></b></div>
+      <div class="stat"><span>Bank</span><b id="s-bank"></b></div>
+      <div class="stat debt"><span>Debt</span><b id="s-debt"></b></div>
+      <div class="stat"><span>Health</span><b id="s-health"></b><i class="bar"><i id="s-health-bar"></i></i></div>
+      <div class="stat"><span>Coat</span><b id="s-coat"></b></div>
+      <div class="stat"><span>Guns</span><b id="s-guns"></b></div>
+      <button id="btn-menu" class="btn ghost small" title="Back to title">Menu</button>
+    </header>
+
+    <div class="layout">
+      <main>
+        <div id="hero" class="hero">
+          <h2 id="loc-name"></h2>
+          <div id="services" class="services"></div>
+        </div>
+        <section class="panel">
+          <h3>Market</h3>
+          <table class="market">
+            <thead><tr><th></th><th>Drug</th><th>Price</th><th>You have</th><th>Avg paid</th><th></th></tr></thead>
+            <tbody id="market"></tbody>
+          </table>
+        </section>
+      </main>
+      <aside>
+        <section class="panel">
+          <h3 id="travel-title">Take the subway to…</h3>
+          <div id="travel" class="travel"></div>
+        </section>
+        <section class="panel">
+          <h3>Street log</h3>
+          <ul id="log" class="log"></ul>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <!-- Generic modal -->
+  <dialog id="modal">
+    <div id="modal-img" class="modal-img"></div>
+    <div class="modal-body">
+      <h3 id="modal-title"></h3>
+      <div id="modal-text"></div>
+      <div id="modal-content"></div>
+      <p id="modal-error" class="error"></p>
+      <div id="modal-buttons" class="modal-buttons"></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>
