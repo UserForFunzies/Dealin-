@@ -1,6 +1,6 @@
 # Dope Wars: Street Hustle
 
-A browser remake of the classic Dope Wars trading game. You start in the Bronx owing the loan shark $5,500 at 10% interest a day. You have 30 days to buy low, sell high, pay him back, and get rich.
+A browser remake of the classic Dope Wars trading game. You start in the Bronx owing the loan shark $5,500 at 10% interest a day. Pick a game length (30 to 180 days), then buy low, sell high, pay him back, and get rich.
 
 ## Features
 
@@ -10,6 +10,9 @@ A browser remake of the classic Dope Wars trading game. You start in the Bronx o
 - Police encounters: run, fight (needs guns), or surrender your stash
 - Random events: muggings, the shark's goons, found stashes, coat and gun offers
 - Coat capacity limits what you carry; guns take space too
+- Game length of 30, 60, 90 (default) or 180 days
+- Price history chart: every price you have seen per drug, by day and neighborhood
+- Wait out the cops when you are carrying no drugs
 - Auto-save and a local top-10 high score table (browser `localStorage`)
 - Art generated with the OpenAI Images API (`gpt-image-2`)
 

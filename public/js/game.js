@@ -8,10 +8,12 @@ export const drugById = (id) => DRUGS.find((d) => d.id === id);
 export const locById = (id) => LOCATIONS.find((l) => l.id === id);
 export const gunById = (id) => GUNS.find((g) => g.id === id);
 
-export function newGame(name = "Player") {
+export function newGame(name = "Player", maxDays = CONFIG.days) {
   const state = {
     name,
     day: 1,
+    maxDays,
+    history: [], // { day, loc, prices } for every market you've seen
     cash: CONFIG.startCash,
     debt: CONFIG.startDebt,
     bank: 0,
@@ -27,8 +29,24 @@ export function newGame(name = "Player") {
     log: [],
   };
   generatePrices(state);
+  recordPrices(state);
   return state;
 }
+
+// Brings saves from older versions up to the current shape.
+export function migrate(s) {
+  s.maxDays ??= 30;
+  s.history ??= [{ day: s.day, loc: s.location, prices: { ...s.prices } }];
+  return s;
+}
+
+function recordPrices(s) {
+  s.history.push({ day: s.day, loc: s.location, prices: { ...s.prices } });
+}
+
+// 0 at the start of the game, 1 on the last day. Difficulty scales with this
+// so longer games aren't harder per day than short ones.
+const progress = (s) => Math.min(1, (s.day - 1) / Math.max(1, s.maxDays - 1));
 
 // ---------- derived values ----------
 export const carried = (s) =>
@@ -36,7 +54,8 @@ export const carried = (s) =>
 export const freeSpace = (s) => s.coat - carried(s);
 export const firepower = (s) => s.guns.reduce((n, id) => n + gunById(id).damage, 0);
 export const netWorth = (s) => s.cash + s.bank - s.debt;
-export const isLastDay = (s) => s.day >= CONFIG.days;
+export const isLastDay = (s) => s.day >= s.maxDays;
+export const isCarryingDrugs = (s) => Object.values(s.inventory).some((i) => i.qty > 0);
 
 function addLog(s, text) {
   s.log.unshift({ day: s.day, text });
@@ -175,8 +194,9 @@ export function travel(s, locId) {
 
   // Police. Risk grows with how much you carry and how far into the game you are.
   const load = carried(s) / s.coat;
-  const risk = loc.policeRisk * (0.3 + load) * (1 + (0.5 * s.day) / CONFIG.days);
+  const risk = loc.policeRisk * (0.3 + load) * (1 + 0.5 * progress(s));
   if (chance(risk)) {
+    recordPrices(s);
     startEncounter(s);
     events.push({ type: "cops" });
     return events; // nothing else happens during a bust
@@ -222,6 +242,7 @@ export function travel(s, locId) {
     events.push({ type: "offer-gun", offer: { gunId: g.id, price } });
   }
 
+  recordPrices(s);
   return events;
 }
 
@@ -232,7 +253,7 @@ export function retire(s) {
 
 // ---------- police encounters ----------
 function startEncounter(s) {
-  const cops = Math.min(6, 1 + Math.floor(s.day / 10) + rand(0, 1));
+  const cops = Math.min(6, 1 + Math.floor(progress(s) * 3) + rand(0, 1));
   s.encounter = { cops, total: cops, round: 0 };
   const deputies = cops - 1;
   addLog(s, deputies === 0 ? "Officer Hardass is chasing you!"
@@ -241,7 +262,7 @@ function startEncounter(s) {
 
 function copsShoot(s, lines) {
   const e = s.encounter;
-  const hitChance = 0.2 + s.day / 200;
+  const hitChance = 0.2 + 0.15 * progress(s);
   let dmgTotal = 0;
   for (let i = 0; i < e.cops; i++) if (chance(hitChance)) dmgTotal += rand(2, 6);
   if (dmgTotal > 0) {
@@ -259,13 +280,25 @@ function copsShoot(s, lines) {
   return null;
 }
 
-// action: "run" | "fight" | "surrender"
-// Returns { lines: string[], outcome: null | "escaped" | "won" | "surrendered" | "dead" }
+// action: "run" | "fight" | "surrender" | "wait"
+// Returns { lines: string[], outcome: null | "escaped" | "won" | "surrendered" | "released" | "dead" }
 export function encounterAction(s, action) {
   const e = s.encounter;
   if (!e) return { lines: [], outcome: null };
   e.round += 1;
   const lines = [];
+
+  // With nothing on you, you can stand still and let them search you.
+  if (action === "wait") {
+    if (isCarryingDrugs(s)) {
+      lines.push("You can't wait them out while you're holding drugs.");
+      return { lines, outcome: null };
+    }
+    s.encounter = null;
+    lines.push("You stop and put your hands up. They search you, find nothing illegal, and let you go.");
+    addLog(s, "Searched by the cops. You were clean, so they let you go.");
+    return { lines, outcome: "released" };
+  }
 
   if (action === "surrender") {
     const fine = Math.floor(s.cash * 0.3);

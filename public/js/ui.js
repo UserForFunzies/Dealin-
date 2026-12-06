@@ -1,5 +1,6 @@
 import { CONFIG, DRUGS, LOCATIONS, GUNS } from "./data.js";
 import * as G from "./game.js";
+import { priceChart, LOC_COLORS } from "./chart.js";
 
 const SAVE_KEY = "dopewars.save.v1";
 const SCORES_KEY = "dopewars.scores.v1";
@@ -9,14 +10,19 @@ const img = (name) => `assets/${name}.webp`;
 
 let state = null;
 let busy = false; // true while an event chain is being shown
+let chartDrug = DRUGS[0].id;
+let gameLength = Number(localStorage.getItem("dopewars.length")) || CONFIG.days;
+if (!CONFIG.lengthOptions.includes(gameLength)) gameLength = CONFIG.days;
 
 // ---------- persistence ----------
 const save = () => state && !state.over ? localStorage.setItem(SAVE_KEY, JSON.stringify(state)) : localStorage.removeItem(SAVE_KEY);
-const loadSave = () => { try { return JSON.parse(localStorage.getItem(SAVE_KEY)); } catch { return null; } };
+const loadSave = () => {
+  try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s ? G.migrate(s) : null; } catch { return null; }
+};
 const loadScores = () => { try { return JSON.parse(localStorage.getItem(SCORES_KEY)) || []; } catch { return []; } };
 function recordScore(s) {
   const scores = loadScores();
-  scores.push({ name: s.name, score: G.scoreOf(s), dead: s.dead, date: new Date().toISOString().slice(0, 10) });
+  scores.push({ name: s.name, score: G.scoreOf(s), dead: s.dead, days: s.maxDays, date: new Date().toISOString().slice(0, 10) });
   scores.sort((a, b) => b.score - a.score);
   localStorage.setItem(SCORES_KEY, JSON.stringify(scores.slice(0, 10)));
 }
@@ -115,7 +121,7 @@ async function askAmount({ title, text, image, max, initial, actionLabel, action
 function render() {
   const s = state;
   const loc = G.locById(s.location);
-  $("#s-day").textContent = `${s.day} / ${CONFIG.days}`;
+  $("#s-day").textContent = `${s.day} / ${s.maxDays}`;
   $("#s-cash").textContent = money(s.cash);
   $("#s-bank").textContent = money(s.bank);
   $("#s-debt").textContent = money(s.debt);
@@ -153,17 +159,25 @@ function render() {
     if (price !== undefined && inv.qty > 0) trend = price > inv.cost ? "up" : price < inv.cost ? "down" : "";
     tr.innerHTML = `
       <td><img src="${img(`drug-${d.id}`)}" alt="" loading="lazy" /></td>
-      <td class="name">${d.name}</td>
+      <td class="name"><button class="link" title="Show price history">${d.name}</button></td>
       <td class="price">${price === undefined ? "<span class=muted>none here</span>" : money(price)}</td>
       <td>${inv.qty || "<span class=muted>0</span>"}</td>
       <td class="${trend}">${inv.qty ? money(inv.cost) : ""}</td>
       <td class="actions"></td>`;
+    tr.querySelector(".name .link").addEventListener("click", () => {
+      chartDrug = d.id;
+      renderChart();
+      document.querySelector("#chart").scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    tr.classList.toggle("charted", d.id === chartDrug);
     const actions = tr.querySelector(".actions");
     const buyB = button("Buy", "small primary", () => openBuy(d), price === undefined || G.maxBuy(s, d.id) === 0);
     const sellB = button("Sell", "small", () => openSell(d), price === undefined || inv.qty === 0);
     actions.append(buyB, sellB);
     tb.append(tr);
   }
+
+  renderChart();
 
   // travel
   const tv = $("#travel");
@@ -195,6 +209,26 @@ function render() {
   }));
 
   save();
+}
+
+function renderChart() {
+  const s = state;
+  const tabs = $("#chart-tabs");
+  tabs.replaceChildren(...DRUGS.map((d) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = d.name;
+    b.setAttribute("role", "tab");
+    b.setAttribute("aria-selected", String(d.id === chartDrug));
+    b.addEventListener("click", () => { chartDrug = d.id; renderChart(); });
+    return b;
+  }));
+  const drug = G.drugById(chartDrug);
+  $("#chart").innerHTML = priceChart(s.history, drug, { day: s.day, avgCost: s.inventory[drug.id].cost });
+  const seen = new Set(s.history.filter((h) => h.prices[drug.id] !== undefined).map((h) => h.loc));
+  $("#chart-legend").innerHTML = LOCATIONS.map((l) =>
+    `<span class="${seen.has(l.id) ? "" : "unseen"}"><i style="background:${LOC_COLORS[l.id]}"></i>${l.name}</span>`).join("");
+  document.querySelectorAll("#market tr").forEach((tr, i) => tr.classList.toggle("charted", DRUGS[i].id === chartDrug));
 }
 
 function button(label, kind, onClick, disabled = false) {
@@ -371,12 +405,16 @@ async function runEncounter() {
   while (s.encounter) {
     const e = s.encounter;
     const fp = G.firepower(s);
+    const clean = !G.isCarryingDrugs(s);
     const action = await showModal({
       title: "Cops!", image: "cops",
       text: `<div class="fight-log">${lines.map((l) => `<p>${l}</p>`).join("")}</div>
-        <p class="fight-status">Cops left: <b>${e.cops}</b> · Your health: <b>${s.health}</b> · Firepower: <b>${fp}</b></p>`,
+        <p class="fight-status">Cops left: <b>${e.cops}</b> · Your health: <b>${s.health}</b> · Firepower: <b>${fp}</b></p>
+        ${clean ? `<p class="clean-note">You aren't carrying any drugs. You can stop and let them search you.</p>` : ""}`,
       buttons: [
-        { label: "Surrender", value: "surrender", kind: "ghost" },
+        clean
+          ? { label: "Wait for them", value: "wait", kind: "ghost" }
+          : { label: "Surrender", value: "surrender", kind: "ghost" },
         { label: "Run", value: "run" },
         { label: fp ? "Fight" : "Fight (no gun)", value: "fight", kind: "primary danger", disabled: fp === 0 },
       ],
@@ -385,7 +423,7 @@ async function runEncounter() {
     lines = res.lines;
     render();
     if (res.outcome) {
-      const msg = { escaped: "Got away", won: "You beat the cops", surrendered: "Busted", dead: "Game over" }[res.outcome];
+      const msg = { escaped: "Got away", won: "You beat the cops", surrendered: "Busted", released: "Free to go", dead: "Game over" }[res.outcome];
       const hurt = res.outcome !== "dead" && s.health < 60 ? "<p>You're hurt. A doctor in Manhattan can patch you up.</p>" : "";
       await showModal({ title: msg, image: res.outcome === "dead" ? "gameover" : "cops",
         text: lines.map((l) => `<p>${l}</p>`).join("") + hurt });
@@ -439,7 +477,7 @@ function showTitle() {
   $("#btn-continue").hidden = !(saved && !saved.over);
   const scores = loadScores();
   $("#highscores").innerHTML = scores.length
-    ? scores.map((x) => `<li><span></span><b>${escapeHtml(x.name)}</b><span>${x.dead ? "☠ " : ""}${money(x.score)}</span></li>`).join("")
+    ? scores.map((x) => `<li><span></span><b>${escapeHtml(x.name)} <small class="muted">${x.days ?? 30}d</small></b><span>${x.dead ? "☠ " : ""}${money(x.score)}</span></li>`).join("")
     : "<li class=muted>No scores yet.</li>";
 }
 
@@ -461,7 +499,7 @@ $("#btn-new").addEventListener("click", () => {
   if (saved && !saved.over && !confirm("Start a new game? Your current game will be lost.")) return;
   const name = $("#player-name").value.trim() || "Player";
   localStorage.setItem("dopewars.name", name);
-  state = G.newGame(name);
+  state = G.newGame(name, gameLength);
   state.log.unshift({ day: 1, text: `Welcome to the Bronx, ${name}. You owe the loan shark $${G.fmt(state.debt)}.` });
   showGame();
 });
@@ -470,15 +508,33 @@ $("#btn-menu").addEventListener("click", () => { if (!busy) { save(); state = nu
 $("#btn-howto").addEventListener("click", () => showModal({
   title: "How to play",
   text: `<ul class="howto">
-    <li>Each subway ride takes a day. You have ${CONFIG.days} days.</li>
+    <li>Each subway ride takes a day. Pick a game length of ${CONFIG.lengthOptions.join(", ")} days on the title screen.</li>
+    <li>The price history chart shows every price you've seen for each drug. Click a drug name in the market to jump to it.</li>
     <li>Prices change every time you arrive somewhere. Buy low, travel, sell high.</li>
     <li>Your debt grows ${CONFIG.debtInterest * 100}% a day. Pay the loan shark in the Bronx as soon as you can.</li>
     <li>The bank (also in the Bronx) keeps your cash safe from muggers and pays ${CONFIG.bankInterest * 100}% a day.</li>
     <li>Your coat limits how much you can carry. Guns take up ${CONFIG.gunCapacity} pockets each.</li>
-    <li>The more you carry, the more likely the cops are to stop you. Run, fight (with a gun from the Brooklyn gun shop), or surrender your stash.</li>
+    <li>The more you carry, the more likely the cops are to stop you. Run, fight (with a gun from the Brooklyn gun shop), or surrender your stash. If you're carrying no drugs, you can just wait and let them search you.</li>
     <li>Get patched up by the doctor in Manhattan.</li>
-    <li>Your score is cash + bank − debt at the end of day ${CONFIG.days}.</li></ul>`,
+    <li>Your score is cash + bank − debt on the last day.</li></ul>`,
 }));
 
+function renderLengthOptions() {
+  $("#length-options").replaceChildren(...CONFIG.lengthOptions.map((n) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = `${n} days`;
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(n === gameLength));
+    b.addEventListener("click", () => {
+      gameLength = n;
+      localStorage.setItem("dopewars.length", String(n));
+      renderLengthOptions();
+    });
+    return b;
+  }));
+}
+
 $("#player-name").value = localStorage.getItem("dopewars.name") || "";
+renderLengthOptions();
 showTitle();

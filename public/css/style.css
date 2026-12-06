@@ -89,6 +89,21 @@ h1, h2, h3 { font-family: var(--display); font-weight: 400; letter-spacing: 0.04
   font: 1rem var(--mono); color: var(--text);
   background: #14141f; border: 1px solid var(--line); border-radius: 8px; padding: 0.6rem 0.8rem;
 }
+.length-field { margin: -0.4rem 0 1.2rem; text-align: left; color: var(--muted); font-size: 0.85rem; }
+.length-field .seg { margin-top: 0.3rem; }
+
+/* segmented control (game length, chart drug tabs) */
+.seg { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.seg button {
+  flex: 1 1 auto;
+  font: 600 0.85rem var(--mono); color: var(--muted);
+  background: #14141f; border: 1px solid var(--line); border-radius: 8px;
+  padding: 0.45rem 0.7rem; cursor: pointer;
+}
+.seg button:hover { border-color: var(--cyan); color: var(--text); }
+.seg button[aria-checked="true"], .seg button[aria-selected="true"] { background: var(--neon); border-color: var(--neon); color: #12000a; }
+.seg.small button { flex: 0 1 auto; padding: 0.3rem 0.55rem; font-size: 0.78rem; }
+
 .title-buttons { display: flex; gap: 0.6rem; flex-wrap: wrap; justify-content: center; }
 .scores { margin-top: 1.6rem; text-align: left; }
 .scores h2 { color: var(--gold); font-size: 1.5rem; }
@@ -217,3 +232,33 @@ dialog::backdrop { background: rgba(4, 4, 8, 0.75); backdrop-filter: blur(2px); 
 .shop-row img { width: 48px; height: 48px; border-radius: 6px; }
 .shop-row div { display: flex; flex-direction: column; }
 .shop-row .muted { font-size: 0.8rem; }
+
+/* market drug name links to its chart */
+.btn.link, button.link {
+  font: inherit; font-weight: 600; color: var(--text);
+  background: none; border: 0; padding: 0; cursor: pointer;
+  text-decoration: underline dotted var(--muted); text-underline-offset: 3px;
+}
+button.link:hover { color: var(--cyan); }
+.market tr.charted .name button.link { color: var(--neon); }
+
+/* price history chart */
+.panel-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.6rem; }
+.panel-head h3 { margin: 0; }
+.chart { width: 100%; height: auto; display: block; }
+.chart .band { fill: rgba(45, 226, 230, 0.07); }
+.chart .grid { stroke: var(--line); stroke-width: 1; }
+.chart .tick, .chart .axis { fill: var(--muted); font: 11px var(--mono); }
+.chart .line { fill: none; stroke: rgba(233, 230, 242, 0.45); stroke-width: 1.5; stroke-linejoin: round; }
+.chart circle { stroke: #0b0b12; stroke-width: 1.5; }
+.chart circle.now { stroke: #fff; stroke-width: 2; }
+.chart .avg { stroke: var(--gold); stroke-dasharray: 5 4; stroke-width: 1.5; }
+.chart .avg-label { fill: var(--gold); font: 11px var(--mono); }
+.chart .empty { fill: var(--muted); font: 14px var(--mono); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; margin-top: 0.4rem; font-size: 0.8rem; }
+.legend span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.legend span.unseen { opacity: 0.35; }
+.legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.chart-note { font-size: 0.78rem; margin: 0.5rem 0 0; }
+
+.clean-note { color: var(--green); }

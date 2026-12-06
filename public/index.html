@@ -15,10 +15,14 @@
     <div class="title-card">
       <h1>Dope Wars</h1>
       <p class="tagline">Street Hustle</p>
-      <p class="intro">You owe the loan shark <strong>$5,500</strong> at 10% interest a day. You have 30 days to pay it back and get rich. Buy low, sell high, and stay ahead of the cops.</p>
+      <p class="intro">You owe the loan shark <strong>$5,500</strong> at 10% interest a day. Pay it back, get rich, and stay ahead of the cops. Buy low, sell high.</p>
       <label class="name-field">Your name
         <input id="player-name" maxlength="16" placeholder="Player" autocomplete="off" />
       </label>
+      <div class="length-field">
+        <span>Game length</span>
+        <div id="length-options" class="seg" role="radiogroup" aria-label="Game length"></div>
+      </div>
       <div class="title-buttons">
         <button id="btn-new" class="btn primary">New game</button>
         <button id="btn-continue" class="btn" hidden>Continue</button>
@@ -56,6 +60,15 @@
             <thead><tr><th></th><th>Drug</th><th>Price</th><th>You have</th><th>Avg paid</th><th></th></tr></thead>
             <tbody id="market"></tbody>
           </table>
+        </section>
+        <section class="panel">
+          <div class="panel-head">
+            <h3>Price history</h3>
+            <div id="chart-tabs" class="seg small" role="tablist" aria-label="Drug"></div>
+          </div>
+          <div id="chart"></div>
+          <div id="chart-legend" class="legend"></div>
+          <p class="chart-note muted">Every price you've seen, by day and neighborhood. The shaded band is the drug's normal price range. Hover a dot for details.</p>
         </section>
       </main>
       <aside>

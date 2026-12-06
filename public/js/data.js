@@ -1,7 +1,8 @@
 // Static game data: drugs, locations, tuning constants.
 
 export const CONFIG = {
-  days: 30,
+  days: 90, // default game length
+  lengthOptions: [30, 60, 90, 180],
   startCash: 2000,
   startDebt: 5500,
   startCoat: 100,
