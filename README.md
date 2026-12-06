@@ -13,6 +13,11 @@ A browser remake of the classic Dope Wars trading game. You start in the Bronx o
 - Game length of 30, 60, 90 (default) or 180 days
 - Price history chart: every price you have seen per drug, by day and neighborhood
 - Wait out the cops when you are carrying no drugs
+- 7th neighborhood, Queens, with Crazy Eddie's used car lot (3 cars: trunk space, escape bonus, armor)
+- Crew hideout in the Ghetto: hire mules (carry 40 each) and muscle (+1 firepower, take bullets); daily wages
+- Kevlar vest at the gun shop, informant tips in Central Park, shell game on Coney Island
+- Getaway timing mini-game when you run from the cops
+- Clickable city map for travel (or the classic list)
 - Auto-save and a local top-10 high score table (browser `localStorage`)
 - Art generated with the OpenAI Images API (`gpt-image-2`)
 

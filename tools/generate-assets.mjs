@@ -48,6 +48,20 @@ const ASSETS = [
   { name: "drug-speed", ...square, prompt: `A handful of small white and orange capsule pills. ${ICON_STYLE}` },
   { name: "drug-ludes", ...square, prompt: `A few round white tablets with a score line, in a small pharmacy pill bottle tipped over. ${ICON_STYLE}` },
   { name: "gun", ...square, prompt: `A snub-nose revolver lying on its side. ${ICON_STYLE}` },
+  // v3: new location, shops and activities
+  { name: "loc-queens", ...wide, prompt: `A Queens neighborhood at night under an elevated 7 train, rows of small shops, a used car lot with string lights. ${STYLE}` },
+  { name: "carlot", ...square, prompt: `A sleazy used car salesman in a loud plaid sport coat leaning on a car in a lot lit by string bulbs at night. ${STYLE}` },
+  { name: "car-beater", ...square, prompt: `A rusty dented 1970s compact sedan with mismatched door colors. ${ICON_STYLE}` },
+  { name: "car-muscle", ...square, prompt: `A black 1980s American muscle car with a hood scoop and chrome wheels. ${ICON_STYLE}` },
+  { name: "car-van", ...square, prompt: `A boxy dark grey armored cargo van with reinforced bumpers and tinted windows. ${ICON_STYLE}` },
+  { name: "hideout", ...square, prompt: `A gang hideout in a basement with a pool table, a few tough guys in leather jackets and bandanas leaning on the walls, a single bulb. ${STYLE}` },
+  { name: "armor", ...square, prompt: `A black bulletproof kevlar vest. ${ICON_STYLE}` },
+  { name: "informant", ...square, prompt: `A twitchy informant in a hoodie and sunglasses whispering from a park bench under a lamp at night, pigeons nearby. ${STYLE}` },
+  { name: "shellgame", ...square, prompt: `A street hustler running a shell game on a cardboard box on a carnival boardwalk at night, three cups and a small ball, crowd watching. ${STYLE}` },
+  { name: "getaway", ...wide, prompt: `A man in a trench coat sprinting through a narrow wet alley at night, police flashlights behind him, motion blur. ${STYLE}` },
+  { name: "map", ...wide, prompt:
+    "Top-down stylized illustrated map of New York City in the 1980s: Manhattan island in the center-left, the Bronx to the north, Queens to the east, Brooklyn to the southeast, dark blue rivers and harbor, " +
+    "glowing street grids in neon pink and cyan on a dark navy background, retro synthwave cartography, subway lines as glowing threads. Absolutely no text, no labels, no letters, no numbers, no legend, no compass." },
 ];
 
 const args = process.argv.slice(2);

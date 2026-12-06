@@ -8,6 +8,7 @@ export const LOC_COLORS = {
   manhattan: "#2de2e6",
   coneyisland: "#ff3ea5",
   brooklyn: "#a98bff",
+  queens: "#ff9f43",
 };
 
 const W = 640, H = 260, M = { top: 14, right: 16, bottom: 30, left: 64 };

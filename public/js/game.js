@@ -1,5 +1,5 @@
 // Game rules. No DOM access here, so the logic can be run headless.
-import { CONFIG, DRUGS, LOCATIONS, GUNS, PRICE_EVENTS, HEAL_COST_PER_POINT } from "./data.js";
+import { CONFIG, DRUGS, LOCATIONS, GUNS, CARS, CREW, PRICE_EVENTS, HEAL_COST_PER_POINT } from "./data.js";
 
 const rand = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
 const chance = (p) => Math.random() < p;
@@ -7,6 +7,8 @@ const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 export const drugById = (id) => DRUGS.find((d) => d.id === id);
 export const locById = (id) => LOCATIONS.find((l) => l.id === id);
 export const gunById = (id) => GUNS.find((g) => g.id === id);
+export const carById = (id) => CARS.find((c) => c.id === id);
+export const crewById = (id) => CREW.find((c) => c.id === id);
 
 export function newGame(name = "Player", maxDays = CONFIG.days) {
   const state = {
@@ -20,6 +22,10 @@ export function newGame(name = "Player", maxDays = CONFIG.days) {
     health: CONFIG.maxHealth,
     coat: CONFIG.startCoat,
     guns: [], // gun ids
+    car: null, // car id
+    crew: { mule: 0, muscle: 0 },
+    armor: false,
+    tip: null, // { loc, drug, expires }
     inventory: Object.fromEntries(DRUGS.map((d) => [d.id, { qty: 0, cost: 0 }])),
     location: "bronx",
     prices: {},
@@ -37,6 +43,10 @@ export function newGame(name = "Player", maxDays = CONFIG.days) {
 export function migrate(s) {
   s.maxDays ??= 30;
   s.history ??= [{ day: s.day, loc: s.location, prices: { ...s.prices } }];
+  s.car ??= null;
+  s.crew ??= { mule: 0, muscle: 0 };
+  s.armor ??= false;
+  s.tip ??= null;
   return s;
 }
 
@@ -49,17 +59,38 @@ function recordPrices(s) {
 const progress = (s) => Math.min(1, (s.day - 1) / Math.max(1, s.maxDays - 1));
 
 // ---------- derived values ----------
-export const carried = (s) =>
-  Object.values(s.inventory).reduce((n, i) => n + i.qty, 0) + s.guns.length * CONFIG.gunCapacity;
-export const freeSpace = (s) => s.coat - carried(s);
-export const firepower = (s) => s.guns.reduce((n, id) => n + gunById(id).damage, 0);
+export const drugUnits = (s) => Object.values(s.inventory).reduce((n, i) => n + i.qty, 0);
+export const carried = (s) => drugUnits(s) + s.guns.length * CONFIG.gunCapacity;
+export const capacity = (s) => s.coat + (s.car ? carById(s.car).space : 0) + s.crew.mule * crewById("mule").space;
+export const freeSpace = (s) => capacity(s) - carried(s);
+export const firepower = (s) => s.guns.reduce((n, id) => n + gunById(id).damage, 0) + s.crew.muscle * crewById("muscle").firepower;
+export const dailyWages = (s) => CREW.reduce((n, c) => n + s.crew[c.id] * c.wage, 0);
 export const netWorth = (s) => s.cash + s.bank - s.debt;
 export const isLastDay = (s) => s.day >= s.maxDays;
-export const isCarryingDrugs = (s) => Object.values(s.inventory).some((i) => i.qty > 0);
+export const isCarryingDrugs = (s) => drugUnits(s) > 0;
+export const damageReduction = (s) => Math.min(0.6, (s.armor ? CONFIG.armorReduction : 0) + (s.car ? carById(s.car).armor || 0 : 0));
+export const carEscape = (s) => (s.car ? carById(s.car).escape : 0);
 
 function addLog(s, text) {
   s.log.unshift({ day: s.day, text });
   s.log.length = Math.min(s.log.length, 60);
+}
+
+// When capacity shrinks (a mule leaves), drop drugs until they fit. Cheapest drugs go first.
+function enforceCapacity(s) {
+  let over = carried(s) - capacity(s);
+  const lost = [];
+  for (const d of [...DRUGS].reverse()) {
+    if (over <= 0) break;
+    const inv = s.inventory[d.id];
+    const n = Math.min(inv.qty, over);
+    if (n > 0) {
+      inv.qty -= n; over -= n;
+      if (inv.qty === 0) inv.cost = 0;
+      lost.push(`${n} ${d.name}`);
+    }
+  }
+  return lost;
 }
 
 // ---------- market ----------
@@ -89,7 +120,7 @@ export function buy(s, drugId, qty) {
   qty = Math.floor(qty);
   if (price === undefined) return "Nobody is selling that here.";
   if (qty <= 0) return "Enter a quantity.";
-  if (qty > freeSpace(s)) return "You don't have room in your coat.";
+  if (qty > freeSpace(s)) return "You don't have room for that.";
   if (qty * price > s.cash) return "You can't afford that.";
   const inv = s.inventory[drugId];
   inv.cost = Math.round((inv.cost * inv.qty + price * qty) / (inv.qty + qty));
@@ -118,7 +149,7 @@ export const maxBuy = (s, drugId) => {
   return p ? Math.max(0, Math.min(freeSpace(s), Math.floor(s.cash / p))) : 0;
 };
 
-// ---------- services ----------
+// ---------- bank & shark ----------
 export function deposit(s, amt) {
   amt = Math.floor(amt);
   if (amt <= 0 || amt > s.cash) return "Invalid amount.";
@@ -148,14 +179,23 @@ export function borrow(s, amt) {
   addLog(s, `Borrowed $${fmt(amt)} from the loan shark.`);
   return null;
 }
+
+// ---------- shops ----------
 export function buyGun(s, gunId, price) {
   const g = gunById(gunId);
   price = price ?? g.price;
   if (s.guns.length >= CONFIG.maxGuns) return `You can't carry more than ${CONFIG.maxGuns} guns.`;
-  if (freeSpace(s) < CONFIG.gunCapacity) return "No room in your coat for a gun.";
+  if (freeSpace(s) < CONFIG.gunCapacity) return "No room for a gun.";
   if (s.cash < price) return "You can't afford that.";
   s.cash -= price; s.guns.push(gunId);
   addLog(s, `Bought a ${g.name} for $${fmt(price)}.`);
+  return null;
+}
+export function buyArmor(s) {
+  if (s.armor) return "You're already wearing a vest.";
+  if (s.cash < CONFIG.armorPrice) return "You can't afford that.";
+  s.cash -= CONFIG.armorPrice; s.armor = true;
+  addLog(s, `Bought a kevlar vest for $${fmt(CONFIG.armorPrice)}.`);
   return null;
 }
 export const healCost = (s) => (CONFIG.maxHealth - s.health) * HEAL_COST_PER_POINT;
@@ -171,6 +211,65 @@ export function buyCoat(s, offer) {
   if (s.cash < offer.price) return "You can't afford it.";
   s.cash -= offer.price; s.coat += offer.space;
   addLog(s, `Bought a bigger coat: +${offer.space} pockets.`);
+  return null;
+}
+
+export const tradeInValue = (s) => (s.car ? Math.round(carById(s.car).price * CONFIG.carTradeIn) : 0);
+// Negative when trading down: Eddie pays you the difference.
+export const carCost = (s, carId) => carById(carId).price - tradeInValue(s);
+export function buyCar(s, carId) {
+  const c = carById(carId);
+  if (s.car === carId) return "You already drive one.";
+  const cost = carCost(s, carId);
+  if (cost > 0 && s.cash < cost) return "You can't afford it.";
+  const oldSpace = s.car ? carById(s.car).space : 0;
+  if (carried(s) > capacity(s) - oldSpace + c.space) return "Your stuff won't fit in that one. Sell some first.";
+  const old = s.car;
+  s.cash -= cost; s.car = carId;
+  addLog(s, !old ? `Bought a ${c.name} for $${fmt(cost)}.`
+    : cost >= 0 ? `Traded your ${carById(old).name} in for a ${c.name} (paid $${fmt(cost)}).`
+    : `Traded your ${carById(old).name} down to a ${c.name} (got $${fmt(-cost)} back).`);
+  return null;
+}
+
+export function hire(s, roleId) {
+  const r = crewById(roleId);
+  if (s.crew[roleId] >= CONFIG.maxCrewPerRole) return `You can't manage more than ${CONFIG.maxCrewPerRole} ${r.name.toLowerCase()}s.`;
+  if (s.cash < r.hire) return "You can't afford the hiring fee.";
+  s.cash -= r.hire; s.crew[roleId] += 1;
+  addLog(s, `Hired a ${r.name.toLowerCase()} for $${fmt(r.hire)} ($${fmt(r.wage)}/day).`);
+  return null;
+}
+export function fire(s, roleId) {
+  const r = crewById(roleId);
+  if (s.crew[roleId] === 0) return `You don't have any.`;
+  if (r.space && carried(s) > capacity(s) - r.space) return "That mule is carrying your stuff. Sell some first.";
+  s.crew[roleId] -= 1;
+  addLog(s, `Let a ${r.name.toLowerCase()} go.`);
+  return null;
+}
+
+export const tipPrice = (s) => Math.min(5000, 300 + s.day * 30);
+export function buyTip(s) {
+  const price = tipPrice(s);
+  if (s.tip) return "You already have a tip. Use it first.";
+  if (s.cash < price) return "You can't afford the informant.";
+  const loc = pick(LOCATIONS.filter((l) => l.id !== s.location));
+  const drug = pick(DRUGS.slice(0, 4)); // only tips worth paying for
+  s.cash -= price;
+  s.tip = { loc: loc.id, drug: drug.id, expires: Math.min(s.maxDays, s.day + 7), real: chance(0.85) };
+  addLog(s, `Paid an informant $${fmt(price)}. Tip: ${drug.name} will spike in ${loc.name} (by day ${s.tip.expires}).`);
+  return null;
+}
+
+// Shell game settlement. The UI runs the shuffle and decides whether the player
+// followed the ball; it's a skill game, so it pays even money.
+export function settleShell(s, bet, win) {
+  bet = Math.floor(bet);
+  if (bet <= 0 || bet > s.cash) return "Invalid bet.";
+  if (bet > CONFIG.maxShellBet) return `Table limit is $${fmt(CONFIG.maxShellBet)}.`;
+  s.cash += win ? bet : -bet;
+  addLog(s, win ? `Won $${fmt(bet)} at the shell game.` : `Lost $${fmt(bet)} at the shell game.`);
   return null;
 }
 
@@ -190,10 +289,31 @@ export function travel(s, locId) {
   const events = [];
   const loc = locById(locId);
 
+  // Crew wages. Whoever can't be paid walks.
+  const wageEvent = payCrew(s);
+  if (wageEvent) events.push(wageEvent);
+
+  // Informant tip comes true.
+  if (s.tip && s.tip.loc === locId) {
+    const t = s.tip; s.tip = null;
+    const d = drugById(t.drug);
+    if (t.real && s.day <= t.expires) {
+      s.prices[d.id] = rand(d.min, d.max) * rand(3, 5);
+      events.push({ type: "message", title: "The tip was good!", image: `drug-${d.id}`,
+        text: `Just like the informant said, everyone here is desperate for ${d.name}. It's going for $${fmt(s.prices[d.id])}!` });
+    } else {
+      events.push({ type: "message", title: "Bad tip", image: "informant",
+        text: t.real ? `You got here too late. The ${d.name} rush is over.` : `The informant played you. Nobody here cares about ${d.name}.` });
+    }
+  } else if (s.tip && s.day > s.tip.expires) {
+    addLog(s, "Your informant's tip went stale.");
+    s.tip = null;
+  }
+
   if (chance(0.25)) events.push(priceEvent(s));
 
   // Police. Risk grows with how much you carry and how far into the game you are.
-  const load = carried(s) / s.coat;
+  const load = carried(s) / capacity(s);
   const risk = loc.policeRisk * (0.3 + load) * (1 + 0.5 * progress(s));
   if (chance(risk)) {
     recordPrices(s);
@@ -204,7 +324,7 @@ export function travel(s, locId) {
 
   // Loan shark's goons, if you are deep in debt and avoiding him.
   if (s.debt > CONFIG.startDebt * 2 && s.day > 8 && locId !== "bronx" && chance(0.12)) {
-    const dmg = rand(8, 20);
+    const dmg = Math.round(rand(8, 20) * (1 - damageReduction(s)));
     const taken = Math.floor(s.cash * 0.25);
     s.health = Math.max(1, s.health - dmg);
     s.cash -= taken;
@@ -213,11 +333,25 @@ export function travel(s, locId) {
       text: `The loan shark's goons found you. They beat you up (-${dmg} health) and took $${fmt(taken)} "as interest". Your debt is $${fmt(s.debt)}.` });
   }
 
+  // A mule runs off with part of your stash.
+  if (s.crew.mule > 0 && chance(0.03) && isCarryingDrugs(s)) {
+    const top = DRUGS.map((d) => ({ d, inv: s.inventory[d.id] })).sort((a, b) => b.inv.qty - a.inv.qty)[0];
+    const stolen = Math.min(top.inv.qty, crewById("mule").space);
+    top.inv.qty -= stolen;
+    if (top.inv.qty === 0) top.inv.cost = 0;
+    s.crew.mule -= 1;
+    const lost = enforceCapacity(s);
+    addLog(s, `A mule skipped town with ${stolen} ${top.d.name}.`);
+    events.push({ type: "message", title: "Rat!", image: "hideout",
+      text: `One of your mules skipped town with ${stolen} units of ${top.d.name}.${lost.length ? ` You had to dump ${lost.join(", ")} that you couldn't carry.` : ""}` });
+  }
+
   if (chance(0.06) && s.cash > 100) {
-    const lost = Math.floor(s.cash * (rand(10, 35) / 100));
+    const lost = Math.floor(s.cash * (rand(10, 35) / 100) * (s.crew.muscle ? 0.4 : 1));
     s.cash -= lost;
     addLog(s, `Mugged! Lost $${fmt(lost)}.`);
-    events.push({ type: "message", title: "Mugged!", image: loc.image, text: `You were mugged in the subway and lost $${fmt(lost)}.` });
+    events.push({ type: "message", title: "Mugged!", image: loc.image,
+      text: `You were mugged in the subway and lost $${fmt(lost)}.${s.crew.muscle ? " Your muscle chased them off before they took everything." : ""}` });
   }
 
   if (chance(0.05) && freeSpace(s) > 0) {
@@ -246,6 +380,22 @@ export function travel(s, locId) {
   return events;
 }
 
+function payCrew(s) {
+  if (dailyWages(s) === 0) return null;
+  const quit = [];
+  for (const r of CREW) {
+    const paid = Math.min(s.crew[r.id], Math.floor(s.cash / r.wage));
+    for (let i = paid; i < s.crew[r.id]; i++) quit.push(r.name.toLowerCase());
+    s.cash -= paid * r.wage;
+    s.crew[r.id] = paid;
+  }
+  if (!quit.length) return null;
+  const lost = enforceCapacity(s);
+  addLog(s, `Couldn't make payroll. ${quit.length} crew quit.`);
+  return { type: "message", title: "Payday problems", image: "hideout",
+    text: `You couldn't pay everyone. ${quit.length} of your crew (${quit.join(", ")}) walked off.${lost.length ? ` You had to dump ${lost.join(", ")} that nobody could carry.` : ""}` };
+}
+
 export function retire(s) {
   s.over = true;
   addLog(s, "You retired from the game.");
@@ -253,7 +403,7 @@ export function retire(s) {
 
 // ---------- police encounters ----------
 function startEncounter(s) {
-  const cops = Math.min(6, 1 + Math.floor(progress(s) * 3) + rand(0, 1));
+  const cops = Math.min(6, 1 + Math.floor(progress(s) * 3) + rand(0, 1) + (s.crew.muscle >= 3 ? 1 : 0));
   s.encounter = { cops, total: cops, round: 0 };
   const deputies = cops - 1;
   addLog(s, deputies === 0 ? "Officer Hardass is chasing you!"
@@ -264,11 +414,21 @@ function copsShoot(s, lines) {
   const e = s.encounter;
   const hitChance = 0.2 + 0.15 * progress(s);
   let dmgTotal = 0;
-  for (let i = 0; i < e.cops; i++) if (chance(hitChance)) dmgTotal += rand(2, 6);
+  for (let i = 0; i < e.cops; i++) {
+    if (!chance(hitChance)) continue;
+    // Your muscle may take the bullet instead.
+    if (s.crew.muscle > 0 && chance(0.35)) {
+      if (chance(0.5)) { s.crew.muscle -= 1; lines.push("One of your muscle takes a bullet for you and goes down!"); }
+      else lines.push("One of your muscle takes a hit for you but keeps going.");
+      continue;
+    }
+    dmgTotal += rand(2, 6);
+  }
+  dmgTotal = Math.round(dmgTotal * (1 - damageReduction(s)));
   if (dmgTotal > 0) {
     s.health -= dmgTotal;
-    lines.push(`You've been hit for ${dmgTotal} damage!`);
-  } else {
+    lines.push(`You've been hit for ${dmgTotal} damage!${damageReduction(s) ? " Your armor soaked up some of it." : ""}`);
+  } else if (!lines.some((l) => l.includes("muscle"))) {
     lines.push("They fire at you... and miss!");
   }
   if (s.health <= 0) {
@@ -280,9 +440,18 @@ function copsShoot(s, lines) {
   return null;
 }
 
+export const GETAWAY_BONUS = { perfect: 1, good: 0.25, miss: -0.15 };
+export const escapeChance = (s, getaway) => {
+  const e = s.encounter;
+  if (getaway === "perfect") return 1;
+  const base = 0.6 - e.cops * 0.06 + carEscape(s) + (getaway ? GETAWAY_BONUS[getaway] : 0);
+  return Math.max(0.1, Math.min(0.95, base));
+};
+
 // action: "run" | "fight" | "surrender" | "wait"
+// opts.getaway: result of the getaway mini-game ("perfect" | "good" | "miss"), optional
 // Returns { lines: string[], outcome: null | "escaped" | "won" | "surrendered" | "released" | "dead" }
-export function encounterAction(s, action) {
+export function encounterAction(s, action, opts = {}) {
   const e = s.encounter;
   if (!e) return { lines: [], outcome: null };
   e.round += 1;
@@ -311,10 +480,10 @@ export function encounterAction(s, action) {
   }
 
   if (action === "run") {
-    const escape = Math.max(0.15, 0.6 - e.cops * 0.06);
-    if (chance(escape)) {
+    if (chance(escapeChance(s, opts.getaway))) {
       s.encounter = null;
-      lines.push("You lost them in the alleys!");
+      lines.push(opts.getaway === "perfect" ? "Perfect getaway! They never stood a chance."
+        : s.car ? `You floor it in your ${carById(s.car).name} and lose them!` : "You lost them in the alleys!");
       addLog(s, "Escaped from the cops.");
       return { lines, outcome: "escaped" };
     }
