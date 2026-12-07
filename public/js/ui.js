@@ -9,6 +9,8 @@ const SCORES_KEY = "dopewars.scores.v1";
 const $ = (sel) => document.querySelector(sel);
 const money = (n) => `${n < 0 ? "-" : ""}$${G.fmt(Math.abs(n))}`;
 const img = (name) => `assets/${name}.webp`;
+const ui = (name) => `assets/ui/${name}.webp`;
+const iconImg = (name) => (name ? `<img src="${ui(`icon-${name}`)}" alt="" />` : "");
 const STAR_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7L12 17.6l-6 3.3 1.3-6.7-5-4.7 6.8-.8z"/></svg>`;
 const starsHtml = (n) => `<span class="stars" role="img" aria-label="${n} of 5 stars">${Array.from({ length: 5 }, (_, i) => `<i class="${i < n ? "on" : ""}">${STAR_SVG}</i>`).join("")}</span>`;
 
@@ -16,6 +18,37 @@ let state = null;
 let busy = false; // true while an event chain is being shown
 let chartDrug = DRUGS[0].id;
 let travelView = localStorage.getItem("dopewars.view") === "list" ? "list" : "map";
+let lastStats = null; // to flash chips when values change
+
+// ---------- toasts ----------
+function toast(text, kind = "", icon = null) {
+  const box = $("#toasts");
+  const t = document.createElement("div");
+  t.className = `toast ${kind}`;
+  t.innerHTML = icon ? `<img src="${icon}" alt="" />` : "";
+  const span = document.createElement("span");
+  span.textContent = text;
+  t.append(span);
+  box.append(t);
+  while (box.children.length > 4) box.firstElementChild.remove();
+  setTimeout(() => { t.classList.add("out"); setTimeout(() => t.remove(), 260); }, 2600);
+}
+
+// ---------- tabs ----------
+function selectTab(group, tab) {
+  const bar = document.querySelector(`.tabs[data-group="${group}"]`);
+  bar.querySelectorAll("button").forEach((b) => {
+    const on = b.dataset.tab === tab;
+    b.setAttribute("aria-selected", String(on));
+    document.getElementById(`tab-${b.dataset.tab}`).hidden = !on;
+  });
+  localStorage.setItem(`dopewars.tab.${group}`, tab);
+}
+document.querySelectorAll(".tabs").forEach((bar) => {
+  bar.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => selectTab(bar.dataset.group, b.dataset.tab)));
+  const saved = localStorage.getItem(`dopewars.tab.${bar.dataset.group}`);
+  if (saved && bar.querySelector(`[data-tab="${saved}"]`)) selectTab(bar.dataset.group, saved);
+});
 let gameLength = Number(localStorage.getItem("dopewars.length")) || CONFIG.days;
 if (!CONFIG.lengthOptions.includes(gameLength)) gameLength = CONFIG.days;
 
@@ -44,6 +77,20 @@ function closeModal(value) {
   r?.(value);
 }
 
+// Buttons get a matching icon from their label unless one is given (icon: false for none).
+const AUTO_ICONS = [
+  [/^(buy|max)\b/i, "buy"], [/^sell|^all\b/i, "sell"], [/^run/i, "run"], [/^fight/i, "fight"], [/^surrender|^let them take/i, "surrender"],
+  [/^wait/i, "wait"], [/^fly|^set it up/i, "airport"], [/^heal/i, "doctor"], [/^(repay|borrow)/i, "shark"], [/^(deposit|withdraw)/i, "bank"],
+  [/^(pay|bribe)/i, "cash"], [/^hire/i, "crew"], [/^lay low/i, "motel"], [/^upgrade|^train/i, "upgrade"], [/^show me/i, "map"],
+  [/^trade|^yours/i, "car"], [/^shuffle|^play again/i, "shellgame"], [/^end the game|^end anyway/i, "day"],
+];
+function setLabel(el, label, icon) {
+  if (icon === undefined) icon = AUTO_ICONS.find(([re]) => re.test(label))?.[1];
+  el.textContent = "";
+  if (icon) el.insertAdjacentHTML("afterbegin", iconImg(icon));
+  el.append(label);
+}
+
 /**
  * Shows the modal and resolves with the value of the pressed button (or closeModal(value)).
  * buttons: [{ label, value, kind, onClick }]; onClick may return an error string to keep the modal open.
@@ -67,7 +114,7 @@ function showModal({ title, text = "", image, content, wide = false, buttons = [
     for (const b of buttons) {
       const el = document.createElement("button");
       el.className = `btn ${b.kind || ""}`;
-      el.textContent = b.label;
+      setLabel(el, b.label, b.icon);
       el.disabled = !!b.disabled;
       el.addEventListener("click", () => {
         if (b.onClick) {
@@ -117,106 +164,122 @@ function quantityInput(max, initial = max) {
   return wrap;
 }
 
-async function askAmount({ title, text, image, max, initial, actionLabel, action, describe }) {
+async function askAmount({ title, text, image, max, initial, actionLabel, action, describe, done }) {
   const q = quantityInput(max, initial ?? max);
   if (describe) q.onchange = (v, note) => { note.textContent = describe(v); };
+  let amount = 0;
   const p = showModal({
     title, text, image, content: q,
     buttons: [
       { label: "Cancel", value: "cancel", kind: "ghost" },
-      { label: actionLabel, value: "ok", kind: "primary", onClick: () => action(q.value()) },
+      { label: actionLabel, value: "ok", kind: "primary", onClick: () => { amount = q.value(); return action(amount); } },
     ],
   });
   q.init();
   q.querySelector("input[type=number]").select();
-  await p;
+  const v = await p;
+  if (v === "ok" && amount > 0) done?.(amount);
   render();
 }
 
-function button(label, kind, onClick, disabled = false) {
+function button(label, kind, onClick, disabled = false, icon) {
   const b = document.createElement("button");
   b.type = "button";
   b.className = `btn ${kind}`;
-  b.textContent = label;
+  setLabel(b, label, icon);
   b.disabled = disabled;
   b.addEventListener("click", onClick);
   return b;
 }
 
 // ---------- rendering ----------
+// [label, icon, open]
 const SERVICES = {
-  shark: ["Loan shark", () => openShark()], bank: ["Bank", () => openBank()], gunshop: ["Gun shop", () => openGunShop()],
-  hospital: ["Doctor", () => openHospital()], carlot: ["Car lot", () => openCarLot()], hideout: ["Crew hideout", () => openHideout()],
-  informant: ["Informant", () => openInformant()], shellgame: ["Shell game", () => openShellGame()], airport: ["Airport", () => openAirport()],
-  armsdealer: ["Arms dealer", () => openArmsDealer()], hideaway: ["Motel (lay low)", () => openHideaway()],
-  mercado: ["Mercado", () => openForeignShop()], cartel: ["Cartel back room", () => openForeignShop()], muaythai: ["Muay Thai camp", () => openForeignShop()],
-  flyhome: ["Fly home", () => doFlyHome()],
+  shark: ["Loan shark", "shark", () => openShark()], bank: ["Bank", "bank", () => openBank()], gunshop: ["Gun shop", "gunshop", () => openGunShop()],
+  hospital: ["Doctor", "doctor", () => openHospital()], carlot: ["Car lot", "carlot", () => openCarLot()], hideout: ["Crew hideout", "hideout", () => openHideout()],
+  informant: ["Informant", "informant", () => openInformant()], shellgame: ["Shell game", "shellgame", () => openShellGame()], airport: ["Airport", "airport", () => openAirport()],
+  armsdealer: ["Arms dealer", "armsdealer", () => openArmsDealer()], hideaway: ["Motel", "motel", () => openHideaway()],
+  mercado: ["Mercado", "mercado", () => openForeignShop()], cartel: ["Cartel back room", "cartel", () => openForeignShop()], muaythai: ["Muay Thai camp", "muaythai", () => openForeignShop()],
+  flyhome: ["Fly home", "flyhome", () => doFlyHome()],
 };
+
+// Flash a top-bar chip green/red when its value moves.
+function flashChip(sel, delta) {
+  if (!delta) return;
+  const c = $(sel);
+  c.classList.remove("flash-up", "flash-down");
+  void c.offsetWidth;
+  c.classList.add(delta > 0 ? "flash-up" : "flash-down");
+}
+
+// Lowest and highest price you've seen for a drug in the last two weeks, and where.
+function priceRange(s, drugId) {
+  let lo = null, hi = null;
+  for (const h of s.history) {
+    const p = h.prices[drugId];
+    if (p === undefined || h.day < s.day - 14 || (h.day === s.day && h.loc === s.location)) continue;
+    if (!lo || p < lo.p) lo = { p, loc: h.loc };
+    if (!hi || p > hi.p) hi = { p, loc: h.loc };
+  }
+  return { lo, hi };
+}
+const placeShort = (id) => { const p = G.placeById(id); return p.short || p.name.replace(/^The /, ""); };
 
 function render() {
   const s = state;
   const place = G.placeById(s.location);
   $("#s-day").textContent = `${s.day} / ${s.maxDays}`;
   $("#s-cash").textContent = money(s.cash);
-  $("#s-bank").textContent = money(s.bank);
   $("#s-debt").textContent = money(s.debt);
   $("#s-health").textContent = s.health;
   $("#s-health-bar").style.width = `${s.health}%`;
   $("#s-health-bar").className = s.health < 30 ? "low" : s.health < 60 ? "mid" : "";
-  $("#s-coat").textContent = `${G.carried(s)} / ${G.capacity(s)}`;
-  const fp = Math.round(G.firepower(s) * 10) / 10;
-  $("#s-guns").textContent = fp ? `${fp}${s.armor ? " +vest" : ""}` : s.armor ? "Vest" : "None";
-  $("#s-car").textContent = s.abroad ? (s.car ? "Parked" : "None") : s.car ? G.carById(s.car).name : "None";
   $("#s-wanted").innerHTML = starsHtml(G.stars(s));
-  $(".stat.wanted").classList.toggle("hot", G.stars(s) >= HEAT.noWaitStars);
-  $("#phone-count").textContent = G.knownContacts(s).length ? `(${G.knownContacts(s).length})` : "";
-  document.querySelector(".stat.debt").classList.toggle("clear", s.debt === 0);
+  $(".chip.wanted").classList.toggle("hot", G.stars(s) >= HEAT.noWaitStars);
+  $(".chip.debt").classList.toggle("clear", s.debt === 0);
+  $("#phone-count").textContent = G.knownContacts(s).length || "";
+  $("#crew-count").textContent = s.crew.length || "";
+  if (lastStats) {
+    flashChip(".chip.cash", s.cash - lastStats.cash);
+    flashChip(".chip.health", s.health - lastStats.health);
+    flashChip(".chip.wanted", lastStats.stars - G.stars(s));
+  }
+  lastStats = { cash: s.cash, health: s.health, stars: G.stars(s) };
 
-  $("#hero").style.backgroundImage = `linear-gradient(to top, rgba(8,8,14,.95), rgba(8,8,14,.1) 60%), url('${img(place.image)}')`;
+  $("#hero").style.backgroundImage = `linear-gradient(to top, rgba(8,8,14,.96), rgba(8,8,14,.15) 65%), url('${img(place.image)}')`;
   $("#loc-name").textContent = place.name;
   $("#hero").classList.toggle("abroad", !!s.abroad);
 
+  // loadout: the secondary stats, kept out of the top bar
+  const fp = Math.round(G.firepower(s) * 10) / 10;
+  const car = s.abroad ? (s.car ? "Parked in NYC" : "None") : s.car ? G.carById(s.car).name : "None";
+  const chips = [
+    ["space", "Space", `${G.carried(s)}/${G.capacity(s)}`],
+    ["bank", "Bank", money(s.bank)],
+    ["firepower", "Firepower", `${fp || 0}${s.armor ? " + vest" : ""}`],
+    ["car", "Car", car],
+  ];
+  $("#loadout").innerHTML = chips.map(([i, k, v]) => `<span title="${k}">${iconImg(i)}<em>${k}</em> ${v}</span>`).join("");
+
   // services
-  const sv = $("#services");
   const services = s.abroad ? [place.shop, "flyhome"] : place.services;
-  sv.replaceChildren(...services.map((id) => button(SERVICES[id][0], `service ${id === "flyhome" || id === "airport" ? "fly" : ""}`, SERVICES[id][1])));
+  $("#services").replaceChildren(...services.map((id) => {
+    const [label, icon, open] = SERVICES[id];
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = `service-tile ${id === "flyhome" || id === "airport" ? "fly" : ""}`;
+    b.innerHTML = `${iconImg(icon)}<span>${label}</span>`;
+    b.addEventListener("click", open);
+    return b;
+  }));
 
-  // market
-  const tb = $("#market");
-  tb.replaceChildren();
-  for (const d of DRUGS) {
-    const price = s.prices[d.id];
-    const inv = s.inventory[d.id];
-    const tr = document.createElement("tr");
-    if (price === undefined) tr.className = "unavailable";
-    let trend = "";
-    if (price !== undefined && inv.qty > 0) trend = price > inv.cost ? "up" : price < inv.cost ? "down" : "";
-    const cheapHere = s.abroad && place.cheap === d.id;
-    tr.innerHTML = `
-      <td><img src="${img(`drug-${d.id}`)}" alt="" loading="lazy" /></td>
-      <td class="name"><button class="link" title="Show price history">${d.name}</button>${cheapHere ? ' <span class="deal">local specialty</span>' : ""}</td>
-      <td class="price">${price === undefined ? "<span class=muted>none here</span>" : money(price)}</td>
-      <td>${inv.qty || "<span class=muted>0</span>"}</td>
-      <td class="${trend}">${inv.qty ? money(inv.cost) : ""}</td>
-      <td class="actions"></td>`;
-    tr.querySelector(".name .link").addEventListener("click", () => {
-      chartDrug = d.id;
-      renderChart();
-      document.querySelector("#chart").scrollIntoView({ behavior: "smooth", block: "center" });
-    });
-    tr.querySelector(".actions").append(
-      button("Buy", "small primary", () => openBuy(d), price === undefined || G.maxBuy(s, d.id) === 0),
-      button("Sell", "small", () => openSell(d), price === undefined || inv.qty === 0),
-    );
-    tb.append(tr);
-  }
-
+  renderMarket();
   renderChart();
   renderTravel();
   renderCrew();
 
   // log
-  $("#log").replaceChildren(...s.log.slice(0, 25).map((e) => {
+  $("#log").replaceChildren(...s.log.slice(0, 40).map((e) => {
     const li = document.createElement("li");
     li.innerHTML = `<span class="muted">D${e.day}</span> `;
     li.append(e.text);
@@ -224,6 +287,73 @@ function render() {
   }));
 
   save();
+}
+
+function renderMarket() {
+  const s = state;
+  const place = G.placeById(s.location);
+  $("#market").replaceChildren(...DRUGS.map((d) => {
+    const price = s.prices[d.id];
+    const inv = s.inventory[d.id];
+    const row = document.createElement("div");
+    row.className = `mrow${price === undefined ? " unavailable" : ""}${d.id === chartDrug ? " charted" : ""}`;
+    const { lo, hi } = priceRange(s, d.id);
+    let hint = "";
+    if (price !== undefined && hi && price >= hi.p) hint = `<small class="tag-hot">best price you've seen</small>`;
+    else if (price !== undefined && lo && price <= lo.p) hint = `<small class="tag-hot">cheapest you've seen</small>`;
+    else if (price !== undefined && inv.qty) {
+      const pct = Math.round(((price - inv.cost) / Math.max(1, inv.cost)) * 100);
+      hint = `<small class="${pct >= 0 ? "up" : "down"}">${pct >= 0 ? "+" : ""}${pct}% vs what you paid</small>`;
+    }
+    const seen = lo && hi ? `Low <b>${money(lo.p)}</b> ${placeShort(lo.loc)} · High <b>${money(hi.p)}</b> ${placeShort(hi.loc)}` : "No other prices seen yet";
+    const cheapHere = s.abroad && place.cheap === d.id;
+    row.innerHTML = `
+      <img src="${img(`drug-${d.id}`)}" alt="" loading="lazy" />
+      <div class="name"><button class="link" title="Show price history">${d.name}${cheapHere ? '<span class="deal">LOCAL SPECIALTY</span>' : ""}</button><span class="seen">${seen}</span></div>
+      <div class="price">${price === undefined ? "<span class=muted>not sold here</span>" : `<b>${money(price)}</b>${hint}`}</div>
+      <div class="held">${inv.qty ? `<b>${inv.qty}</b><small>@ ${money(inv.cost)}</small>` : "<span class=muted>0</span>"}</div>
+      <div class="actions"></div>`;
+    row.querySelector(".name .link").addEventListener("click", () => {
+      chartDrug = d.id;
+      selectTab("main", "history");
+      renderChart();
+    });
+    const canBuy = price !== undefined && G.maxBuy(s, d.id) > 0;
+    const canSell = price !== undefined && inv.qty > 0;
+    const buyG = document.createElement("div");
+    buyG.className = "btn-group";
+    buyG.append(
+      button("Buy", "small primary", () => openBuy(d), !canBuy),
+      button("Max", "small primary", () => quickBuy(d), !canBuy, false),
+    );
+    buyG.lastChild.title = canBuy ? `Buy ${G.maxBuy(s, d.id)} now` : "";
+    const sellG = document.createElement("div");
+    sellG.className = "btn-group";
+    sellG.append(
+      button("Sell", "small", () => openSell(d), !canSell),
+      button("All", "small", () => quickSell(d), !canSell, false),
+    );
+    sellG.lastChild.title = canSell ? `Sell all ${inv.qty} now` : "";
+    row.querySelector(".actions").append(buyG, sellG);
+    return row;
+  }));
+}
+
+function quickBuy(d) {
+  const n = G.maxBuy(state, d.id);
+  const price = state.prices[d.id];
+  const err = G.buy(state, d.id, n);
+  if (err) toast(err, "bad");
+  else toast(`Bought ${n} ${d.name} for ${money(n * price)}`, "good", img(`drug-${d.id}`));
+  render();
+}
+function quickSell(d) {
+  const inv = state.inventory[d.id];
+  const n = inv.qty, price = state.prices[d.id], profit = n * (price - inv.cost);
+  const err = G.sell(state, d.id, n);
+  if (err) toast(err, "bad");
+  else toast(`Sold ${n} ${d.name} for ${money(n * price)} (${profit >= 0 ? "+" : "-"}${money(Math.abs(profit))})`, profit >= 0 ? "good" : "bad", img(`drug-${d.id}`));
+  render();
 }
 
 function renderTravel() {
@@ -242,16 +372,16 @@ function renderTravel() {
     info.className = "abroad-info";
     info.innerHTML = `<p><b>${G.drugById(c.cheap).name}</b> is the local specialty and dirt cheap here.</p>
       <p class="muted">No bank out here, so it's cash only. Your guns and car are back in New York. Your return ticket is paid for.</p>`;
-    tv.append(info, button("Fly home to Queens", "primary big", doFlyHome));
+    tv.append(info, button("Fly home to Queens", "primary big", doFlyHome, false, "flyhome"));
     return;
   }
-  $("#travel-title").textContent = "Take the subway to…";
+  $("#travel-title").innerHTML = `Each ride takes a day. Press a number key to travel.`;
   const tipLoc = s.tip && s.day <= s.tip.expires ? s.tip.loc : null;
   const tag = (l) => l.id === s.location ? "<em>You are here</em>" : l.id === tipLoc ? `<em class="tip">Tip: ${G.drugById(s.tip.drug).name}</em>` : "";
   const toggle = document.createElement("div");
   toggle.className = "seg small view-toggle";
   for (const v of ["map", "list"]) {
-    const b = button(v === "map" ? "Map" : "List", "", () => { travelView = v; localStorage.setItem("dopewars.view", v); render(); });
+    const b = button(v === "map" ? "Map" : "List", "", () => { travelView = v; localStorage.setItem("dopewars.view", v); render(); }, false, false);
     b.setAttribute("aria-pressed", String(travelView === v));
     toggle.append(b);
   }
@@ -261,18 +391,18 @@ function renderTravel() {
     const map = document.createElement("div");
     map.className = "citymap";
     map.style.backgroundImage = `url('${img("map")}')`;
-    for (const l of places) {
+    places.forEach((l, i) => {
       const b = document.createElement("button");
       b.className = `pin${l.id === s.location ? " here" : ""}${l.id === tipLoc ? " tipped" : ""}${l.map.x > 65 ? " flip" : ""}${l.locked ? " secret" : ""}`;
       b.style.left = `${l.map.x}%`;
       b.style.top = `${l.map.y}%`;
       b.style.setProperty("--c", LOC_COLORS[l.id]);
       b.disabled = l.id === s.location;
-      b.title = l.id === s.location ? `${l.name} (you are here)` : `Travel to ${l.name}`;
-      b.innerHTML = `<i></i><span>${l.name}</span>`;
+      b.title = l.id === s.location ? `${l.name} (you are here)` : `Travel to ${l.name} (${i + 1})`;
+      b.innerHTML = `<i></i><span>${l.name}</span>${l.id === s.location ? "" : `<kbd>${i + 1}</kbd>`}`;
       b.addEventListener("click", () => doTravel(l.id));
       map.append(b);
-    }
+    });
     tv.append(map);
     const hidden = LOCATIONS.filter((l) => !G.isUnlocked(s, l.id)).length;
     if (hidden) {
@@ -282,15 +412,15 @@ function renderTravel() {
       tv.append(p);
     }
   } else {
-    for (const l of places) {
+    places.forEach((l, i) => {
       const b = document.createElement("button");
       b.className = "travel-btn";
       b.disabled = l.id === s.location;
-      b.style.backgroundImage = `linear-gradient(to right, rgba(8,8,14,.85), rgba(8,8,14,.3)), url('${img(l.image)}')`;
-      b.innerHTML = `<span>${l.name}</span>${tag(l)}`;
+      b.style.backgroundImage = `linear-gradient(to right, rgba(8,8,14,.88), rgba(8,8,14,.3)), url('${img(l.image)}')`;
+      b.innerHTML = `<span>${l.name}</span>${tag(l) || `<kbd>${i + 1}</kbd>`}`;
       b.addEventListener("click", () => doTravel(l.id));
       tv.append(b);
-    }
+    });
   }
 }
 
@@ -301,9 +431,9 @@ function statBar(label, value, max, cls = "") {
 function renderCrew() {
   const s = state;
   const list = $("#crew-list");
-  $("#crew-wages").textContent = s.crew.length ? `${money(G.dailyWages(s))}/day` : "";
+  $("#crew-wages").textContent = s.crew.length ? `${money(G.dailyWages(s))}/day` : "none";
   if (!s.crew.length) {
-    list.innerHTML = `<p class="muted small">No crew yet. Hire mules and muscle at the crew hideout in the Ghetto.</p>`;
+    list.innerHTML = `<div class="empty-state"><img src="${ui("icon-crew")}" alt="" />No crew yet. Hire mules and muscle at the crew hideout in the Ghetto.</div>`;
     return;
   }
   const here = new Set(G.activeCrew(s).map((m) => m.id));
@@ -324,10 +454,12 @@ function renderCrew() {
     btns.className = "crew-btns";
     btns.append(
       button("Upgrade", "small primary", () => openUpgrade(m.id)),
-      button("Let go", "small ghost", () => {
-        if (!confirm(`Let ${m.name} go?`)) return;
+      button("Let go", "small ghost", async () => {
+        const v = await showModal({ title: `Let ${m.name} go?`, image: r.image, text: `<p>${m.name} walks, and you stop paying ${money(G.memberWage(m))}/day.</p>`,
+          buttons: [{ label: "Keep", value: "no", kind: "ghost" }, { label: "Let go", value: "yes", kind: "danger" }] });
+        if (v !== "yes") return;
         const err = G.fire(s, m.id);
-        if (err) alert(err);
+        toast(err || `${m.name} left your crew.`, err ? "bad" : "");
         render();
       }),
     );
@@ -339,7 +471,7 @@ function renderCrew() {
 function renderChart() {
   const s = state;
   $("#chart-tabs").replaceChildren(...DRUGS.map((d) => {
-    const b = button(d.name, "", () => { chartDrug = d.id; renderChart(); });
+    const b = button(d.name, "", () => { chartDrug = d.id; renderChart(); }, false, false);
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(d.id === chartDrug));
     return b;
@@ -350,7 +482,7 @@ function renderChart() {
   const places = [...G.openLocations(s), ...COUNTRIES.filter((c) => s.unlocked.countries.includes(c.id))];
   $("#chart-legend").innerHTML = places.map((l) =>
     `<span class="${seen.has(l.id) ? "" : "unseen"}"><i style="background:${LOC_COLORS[l.id]}"></i>${l.short || l.name}</span>`).join("");
-  document.querySelectorAll("#market tr").forEach((tr, i) => tr.classList.toggle("charted", DRUGS[i].id === chartDrug));
+  document.querySelectorAll("#market .mrow").forEach((r, i) => r.classList.toggle("charted", DRUGS[i].id === chartDrug));
 }
 
 // ---------- market actions ----------
@@ -363,12 +495,14 @@ function openBuy(d) {
     max, actionLabel: "Buy",
     describe: (v) => `Total: ${money(v * price)}`,
     action: (v) => G.buy(state, d.id, v),
+    done: (v) => toast(`Bought ${v} ${d.name} for ${money(v * price)}`, "good", img(`drug-${d.id}`)),
   });
 }
 
 function openSell(d) {
   const price = state.prices[d.id];
   const inv = state.inventory[d.id];
+  const cost = inv.cost;
   return askAmount({
     title: `Sell ${d.name}`, image: `drug-${d.id}`,
     text: `<p>Price: <b>${money(price)}</b> each. You have <b>${inv.qty}</b> (paid ${money(inv.cost)} avg).</p>`,
@@ -378,6 +512,10 @@ function openSell(d) {
       return `Total: ${money(v * price)} (${profit >= 0 ? "profit" : "loss"} ${money(Math.abs(profit))})`;
     },
     action: (v) => G.sell(state, d.id, v),
+    done: (v) => {
+      const profit = v * (price - cost);
+      toast(`Sold ${v} ${d.name} for ${money(v * price)} (${profit >= 0 ? "+" : "-"}${money(Math.abs(profit))})`, profit >= 0 ? "good" : "bad", img(`drug-${d.id}`));
+    },
   });
 }
 
@@ -815,13 +953,34 @@ async function runEvents(events) {
   try { render(); await presentEvents(events); } finally { busy = false; }
 }
 
+// Consecutive plain messages are shown together as one "day report" instead of a popup each.
 async function presentEvents(events) {
-  for (const ev of events) {
-    await presentEvent(ev);
+  for (let i = 0; i < events.length; i++) {
+    if (events[i].type === "message") {
+      const batch = [];
+      while (i < events.length && events[i].type === "message") batch.push(events[i++]);
+      i--;
+      await showReport(batch);
+    } else {
+      await presentEvent(events[i]);
+    }
     render();
     if (state.over) break;
   }
   if (state.over) return endScreen();
+}
+
+function showReport(msgs) {
+  if (msgs.length === 1) return showModal(msgs[0]);
+  const box = document.createElement("div");
+  box.className = "report";
+  for (const m of msgs) {
+    const item = document.createElement("div");
+    item.className = "report-item";
+    item.innerHTML = `<div style="background-image:url('${img(m.image)}')"></div><div><b>${m.title}</b><div class="report-text">${/^\s*</.test(m.text) ? m.text : `<p>${m.text}</p>`}</div></div>`;
+    box.append(item);
+  }
+  return showModal({ title: `Day ${state.day} in ${G.placeById(state.location).short || G.placeById(state.location).name}`, text: `<p class="muted">${msgs.length} things happened on the way.</p>`, content: box });
 }
 
 async function presentEvent(ev) {
@@ -884,10 +1043,10 @@ async function runEncounter() {
         ${clean && wanted ? `<p class="warn">You're clean, but you're wanted. They won't just let you go.</p>` : ""}`,
       buttons: [
         clean
-          ? { label: wanted ? "Wait (wanted)" : "Wait for them", value: "wait", kind: "ghost", disabled: wanted }
+          ? { label: wanted ? "Wait (wanted)" : "Wait for them", value: "wait", kind: wanted ? "ghost" : "go", disabled: wanted }
           : { label: "Surrender", value: "surrender", kind: "ghost" },
-        { label: "Run", value: "run" },
-        { label: G.canFight(s) ? "Fight" : "Fight (no gun)", value: "fight", kind: "primary danger", disabled: !G.canFight(s) },
+        { label: "Run", value: "run", kind: "primary" },
+        { label: G.canFight(s) ? "Fight" : "Fight (no gun)", value: "fight", kind: "danger", disabled: !G.canFight(s) },
       ],
     });
     let res;
@@ -920,7 +1079,7 @@ async function playShootout() {
     background: img(G.placeById(s.location).image),
     player: { hp: s.health, reduction: G.damageReduction(s) },
     weapon: gun ? { name: gun.name, damage: gun.damage, clip: gun.clip + Math.max(0, s.guns.length - 1) * 2 } : null,
-    crew: G.fighters(s).map((m) => ({ id: m.id, name: m.name, hp: m.hp, aim: m.aim, role: m.role })),
+    crew: G.fighters(s).map((m) => ({ id: m.id, name: m.name, hp: m.hp, aim: m.aim, role: m.role, image: img(G.roleById(m.role).image) })),
   });
   const p = showModal({ title: "Shootout!", content: sh.el, wide: true, buttons: [] });
   sh.start();
@@ -931,19 +1090,18 @@ async function playShootout() {
 }
 
 async function playGetaway(cops) {
-  const ctl = createGetaway({ cops, carEscape: G.carEscape(state) });
-  let result = null;
+  const s = state;
+  const ctl = createGetaway({ cops, carEscape: G.carEscape(s), background: img(G.placeById(s.location).image) });
   const done = showModal({
-    title: "Run for it!", image: "getaway", content: ctl.el,
-    text: G.carEscape(state) ? `<p>You sprint for your ${G.carById(state.car).name}.</p>` : "<p>You bolt down an alley. There's a fence ahead...</p>",
-    buttons: [{ label: "Jump!", value: "jump", kind: "primary", onClick: () => { result = ctl.stop(); } }],
+    title: "Run for it!", content: ctl.el, wide: true,
+    text: G.carEscape(s) ? `<p>You sprint for your ${G.carById(s.car).name}. Clear the fence and you're gone.</p>` : `<p>You bolt down an alley with ${cops === 1 ? "Hardass" : `${cops} cops`} behind you. There's a fence ahead…</p>`,
+    buttons: [],
   });
   ctl.start();
-  // Freezing up counts as a miss.
-  const timer = setTimeout(() => { if (result === null) $("#modal-buttons .primary")?.click(); }, 6000);
+  const result = await ctl.result;
+  closeModal("done");
   await done;
-  clearTimeout(timer);
-  return result || "miss";
+  return result;
 }
 
 async function finishGame() {
@@ -1019,7 +1177,7 @@ $("#btn-new").addEventListener("click", () => {
   showGame();
 });
 $("#btn-continue").addEventListener("click", () => { state = loadSave(); if (state) showGame(); });
-$("#btn-menu").addEventListener("click", () => { if (!busy) { save(); state = null; showTitle(); } });
+$("#btn-menu").addEventListener("click", () => { if (!busy) { save(); state = null; lastStats = null; showTitle(); } });
 $("#btn-phone").addEventListener("click", () => openPhone());
 $("#btn-howto").addEventListener("click", () => showModal({
   title: "How to play",
@@ -1033,8 +1191,23 @@ $("#btn-howto").addEventListener("click", () => showModal({
     <li><b>Flights</b> leave from the Queens airport. Each country sells one drug dirt cheap and has a unique shop. No bank, no guns, no car. Bring crew for an extra ticket each, and watch out for customs on the way home.</li>
     <li><b>Crew:</b> hire mules and muscle at the Ghetto hideout. Upgrade them from the crew panel. They need wages every day and loyalty keeps mules from running off.</li>
     <li>Cars (Queens), guns and vests (Brooklyn), the doctor (Manhattan), the informant (Central Park) and the shell game (Coney Island) are all there to help.</li>
-    <li>Your score is cash + bank − debt on the last day.</li></ul>`,
+    <li>Your score is cash + bank − debt on the last day.</li>
+    <li><b>Shortcuts:</b> <kbd>1</kbd>–<kbd>9</kbd> travel, <kbd>P</kbd> phone, <kbd>H</kbd> price history, <kbd>T</kbd> travel, <kbd>C</kbd> crew, <kbd>L</kbd> log. In the market, <b>Max</b> buys as much as you can and <b>All</b> sells everything.</li></ul>`,
 }));
+
+// Keyboard shortcuts on the main screen (ignored while a popup is open or while typing).
+document.addEventListener("keydown", (e) => {
+  if (!state || busy || modal.open || $("#game-screen").hidden) return;
+  if (e.ctrlKey || e.metaKey || e.altKey || /input|textarea/i.test(document.activeElement?.tagName)) return;
+  const k = e.key.toLowerCase();
+  if (/^[1-9]$/.test(k) && !state.abroad && !G.isLastDay(state)) {
+    const l = G.openLocations(state)[Number(k) - 1];
+    if (l && l.id !== state.location) { e.preventDefault(); doTravel(l.id); }
+    return;
+  }
+  const map = { p: () => openPhone(), h: () => selectTab("main", $("#tab-history").hidden ? "history" : "market"), t: () => selectTab("side", "travel"), c: () => selectTab("side", "crew"), l: () => selectTab("side", "log") };
+  if (map[k]) { e.preventDefault(); map[k](); }
+});
 
 function renderLengthOptions() {
   $("#length-options").replaceChildren(...CONFIG.lengthOptions.map((n) => {
@@ -1042,7 +1215,7 @@ function renderLengthOptions() {
       gameLength = n;
       localStorage.setItem("dopewars.length", String(n));
       renderLengthOptions();
-    });
+    }, false, false);
     b.setAttribute("role", "radio");
     b.setAttribute("aria-checked", String(n === gameLength));
     return b;

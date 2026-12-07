@@ -48,6 +48,16 @@ cd public && python3 -m http.server 8000
 # open http://localhost:8000
 ```
 
+## Regenerate UI icons and mini-game sprites
+
+Transparent icons and sprites live in `public/assets/ui/`. They're made with `gpt-image-2.6-flare` (which supports transparent backgrounds), then trimmed and converted to webp with `sharp`:
+
+```sh
+cd tools && npm install
+OPENAI_API_KEY=sk-... node generate-sprites.mjs              # only missing sprites
+OPENAI_API_KEY=sk-... node generate-sprites.mjs --force so-cop  # redo one
+```
+
 ## Regenerate art
 
 The key is only used at build time on your machine. It is never shipped to the browser.

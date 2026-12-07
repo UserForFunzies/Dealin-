@@ -2,3 +2,4 @@ node_modules/
 .sim/
 .env
 .DS_Store
+tools/node_modules/

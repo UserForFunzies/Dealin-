@@ -15,7 +15,7 @@
     <div class="title-card">
       <h1>Dope Wars</h1>
       <p class="tagline">Street Hustle</p>
-      <p class="intro">You owe the loan shark <strong>$5,500</strong> at 10% interest a day. Pay it back, get rich, and stay ahead of the cops. Buy low, sell high.</p>
+      <p class="intro">You owe the loan shark <strong>$5,500</strong> at 10% interest a day. Pay it back, get rich, and stay ahead of the cops.</p>
       <label class="name-field">Your name
         <input id="player-name" maxlength="16" placeholder="Player" autocomplete="off" />
       </label>
@@ -24,7 +24,7 @@
         <div id="length-options" class="seg" role="radiogroup" aria-label="Game length"></div>
       </div>
       <div class="title-buttons">
-        <button id="btn-new" class="btn primary">New game</button>
+        <button id="btn-new" class="btn primary big-ish">New game</button>
         <button id="btn-continue" class="btn" hidden>Continue</button>
         <button id="btn-howto" class="btn ghost">How to play</button>
       </div>
@@ -37,61 +37,72 @@
 
   <!-- Main game -->
   <section id="game-screen" class="screen" hidden>
-    <header class="stats">
-      <div class="stat"><span>Day</span><b id="s-day"></b></div>
-      <div class="stat"><span>Cash</span><b id="s-cash"></b></div>
-      <div class="stat"><span>Bank</span><b id="s-bank"></b></div>
-      <div class="stat debt"><span>Debt</span><b id="s-debt"></b></div>
-      <div class="stat"><span>Health</span><b id="s-health"></b><i class="bar"><i id="s-health-bar"></i></i></div>
-      <div class="stat" title="Coat + car trunk + mules"><span>Space</span><b id="s-coat"></b></div>
-      <div class="stat" title="Guns + muscle"><span>Firepower</span><b id="s-guns"></b></div>
-      <div class="stat"><span>Car</span><b id="s-car"></b></div>
-      <div class="stat wanted" title="Wanted level. Killing cops raises it; it cools off day by day."><span>Wanted</span><b id="s-wanted"></b></div>
-      <div class="header-btns">
-        <button id="btn-phone" class="btn small phone-btn" title="Your contacts"><img src="assets/phone.webp" alt="" /> Phone <span id="phone-count"></span></button>
-        <button id="btn-menu" class="btn ghost small" title="Back to title">Menu</button>
+    <header class="topbar">
+      <div class="brand">Dope Wars</div>
+      <div class="chips">
+        <div class="chip" title="Day"><img src="assets/ui/icon-day.webp" alt="" /><div><span>Day</span><b id="s-day"></b></div></div>
+        <div class="chip cash" title="Cash on hand"><img src="assets/ui/icon-cash.webp" alt="" /><div><span>Cash</span><b id="s-cash"></b></div></div>
+        <div class="chip debt" title="What you owe the loan shark (10% a day)"><img src="assets/ui/icon-debt.webp" alt="" /><div><span>Debt</span><b id="s-debt"></b></div></div>
+        <div class="chip health" title="Health"><img src="assets/ui/icon-health.webp" alt="" /><div><span>Health</span><b id="s-health"></b><i class="bar"><i id="s-health-bar"></i></i></div></div>
+        <div class="chip wanted" title="Wanted level. Killing cops raises it; it cools off day by day."><img src="assets/ui/icon-wanted.webp" alt="" /><div><span>Wanted</span><b id="s-wanted"></b></div></div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-phone" class="iconbtn" title="Phone (P)"><img src="assets/ui/icon-phone.webp" alt="" /><span>Phone</span><em id="phone-count" class="badge"></em></button>
+        <button id="btn-menu" class="iconbtn" title="Save and quit to the title screen"><img src="assets/ui/icon-menu.webp" alt="" /><span>Menu</span></button>
       </div>
     </header>
 
     <div class="layout">
       <main>
         <div id="hero" class="hero">
-          <h2 id="loc-name"></h2>
+          <div class="hero-head">
+            <h2 id="loc-name"></h2>
+            <div id="loadout" class="loadout"></div>
+          </div>
           <div id="services" class="services"></div>
         </div>
+
         <section class="panel">
-          <h3>Market</h3>
-          <table class="market">
-            <thead><tr><th></th><th>Drug</th><th>Price</th><th>You have</th><th>Avg paid</th><th></th></tr></thead>
-            <tbody id="market"></tbody>
-          </table>
-        </section>
-        <section class="panel">
-          <div class="panel-head">
-            <h3>Price history</h3>
-            <div id="chart-tabs" class="seg small" role="tablist" aria-label="Drug"></div>
+          <div class="tabs" role="tablist" data-group="main">
+            <button role="tab" data-tab="market" aria-selected="true">Market</button>
+            <button role="tab" data-tab="history" aria-selected="false">Price history <kbd>H</kbd></button>
           </div>
-          <div id="chart"></div>
-          <div id="chart-legend" class="legend"></div>
-          <p class="chart-note muted">Every price you've seen, by day and neighborhood. The shaded band is the drug's normal price range. Hover a dot for details.</p>
+          <div id="tab-market" class="tabpane">
+            <div id="market" class="market"></div>
+          </div>
+          <div id="tab-history" class="tabpane" hidden>
+            <div id="chart-tabs" class="seg small chart-tabs" role="tablist" aria-label="Drug"></div>
+            <div id="chart"></div>
+            <div id="chart-legend" class="legend"></div>
+            <p class="chart-note muted">Every price you've seen, by day and place. The shaded band is the normal price range. Hover a dot for details.</p>
+          </div>
         </section>
       </main>
+
       <aside>
-        <section class="panel">
-          <h3 id="travel-title">Take the subway to…</h3>
-          <div id="travel" class="travel"></div>
-        </section>
-        <section class="panel" id="crew-panel">
-          <div class="panel-head"><h3>Your crew</h3><span id="crew-wages" class="muted small"></span></div>
-          <div id="crew-list" class="crew-list"></div>
-        </section>
-        <section class="panel">
-          <h3>Street log</h3>
-          <ul id="log" class="log"></ul>
+        <section class="panel side">
+          <div class="tabs" role="tablist" data-group="side">
+            <button role="tab" data-tab="travel" aria-selected="true"><img src="assets/ui/icon-map.webp" alt="" />Travel</button>
+            <button role="tab" data-tab="crew" aria-selected="false"><img src="assets/ui/icon-crew.webp" alt="" />Crew <em id="crew-count" class="badge"></em></button>
+            <button role="tab" data-tab="log" aria-selected="false"><img src="assets/ui/icon-log.webp" alt="" />Log</button>
+          </div>
+          <div id="tab-travel" class="tabpane">
+            <p id="travel-title" class="pane-title"></p>
+            <div id="travel" class="travel"></div>
+          </div>
+          <div id="tab-crew" class="tabpane" hidden>
+            <p class="pane-title">Wages <b id="crew-wages"></b></p>
+            <div id="crew-list" class="crew-list"></div>
+          </div>
+          <div id="tab-log" class="tabpane" hidden>
+            <ul id="log" class="log"></ul>
+          </div>
         </section>
       </aside>
     </div>
   </section>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
 
   <!-- Generic modal -->
   <dialog id="modal">

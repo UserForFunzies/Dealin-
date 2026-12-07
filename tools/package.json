@@ -1,0 +1,13 @@
+{
+  "name": "dope-wars-tools",
+  "private": true,
+  "type": "module",
+  "description": "Build-time asset generators. Not shipped to the browser.",
+  "scripts": {
+    "assets": "node generate-assets.mjs",
+    "sprites": "node generate-sprites.mjs"
+  },
+  "devDependencies": {
+    "sharp": "^0.33.5"
+  }
+}
