@@ -18,6 +18,12 @@ A browser remake of the classic Dope Wars trading game. You start in the Bronx o
 - Kevlar vest at the gun shop, informant tips in Central Park, shell game on Coney Island
 - Getaway timing mini-game when you run from the cops
 - Clickable city map for travel (or the classic list)
+- Wanted level (0-5 stars): kills and failed escapes raise it, it decays daily; cop count = 1 + stars
+- Shootout mini-game: click cops popping up from cover, reload, your muscle shoots on their own
+- Phone with contacts met along the way (cabbie, pilot, crooked cop, bulk supplier); any of them can scam you
+- Unlockable spots: Hoboken (arms dealer, Uzi) and Staten Island (motel to lay low)
+- Flights from Queens to Mexico, Colombia and Thailand: one dirt-cheap drug each, unique shops, no bank/guns/car, crew tickets, customs on return
+- Individual crew members with HP, aim/carry and loyalty, upgradeable from the crew sidebar
 - Auto-save and a local top-10 high score table (browser `localStorage`)
 - Art generated with the OpenAI Images API (`gpt-image-2`)
 

@@ -1,5 +1,5 @@
 // Small dependency-free SVG line chart of observed prices for one drug.
-import { LOCATIONS } from "./data.js";
+import { LOCATIONS, COUNTRIES } from "./data.js";
 
 export const LOC_COLORS = {
   bronx: "#ffcc4d",
@@ -9,6 +9,11 @@ export const LOC_COLORS = {
   coneyisland: "#ff3ea5",
   brooklyn: "#a98bff",
   queens: "#ff9f43",
+  hoboken: "#7fdbff",
+  statenisland: "#c8e66b",
+  mexico: "#ff6f3c",
+  colombia: "#f9f871",
+  thailand: "#e056fd",
 };
 
 const W = 640, H = 260, M = { top: 14, right: 16, bottom: 30, left: 64 };
@@ -66,7 +71,7 @@ export function priceChart(history, drug, { day, avgCost = 0 }) {
   if (pts.length > 1) {
     parts.push(`<polyline class="line" points="${pts.map((p) => `${sx(p.day)},${sy(p.price)}`).join(" ")}"/>`);
   }
-  const names = Object.fromEntries(LOCATIONS.map((l) => [l.id, l.name]));
+  const names = Object.fromEntries([...LOCATIONS, ...COUNTRIES].map((l) => [l.id, l.name]));
   pts.forEach((p, i) => {
     const last = i === pts.length - 1 && p.day === day;
     parts.push(`<circle cx="${sx(p.day)}" cy="${sy(p.price)}" r="${last ? 6 : 4.5}" fill="${LOC_COLORS[p.loc]}" class="${last ? "now" : ""}"><title>Day ${p.day} · ${names[p.loc]} · $${p.price.toLocaleString("en-US")}</title></circle>`);

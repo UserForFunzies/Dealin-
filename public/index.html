@@ -45,9 +45,12 @@
       <div class="stat"><span>Health</span><b id="s-health"></b><i class="bar"><i id="s-health-bar"></i></i></div>
       <div class="stat" title="Coat + car trunk + mules"><span>Space</span><b id="s-coat"></b></div>
       <div class="stat" title="Guns + muscle"><span>Firepower</span><b id="s-guns"></b></div>
-      <div class="stat"><span>Crew</span><b id="s-crew"></b></div>
       <div class="stat"><span>Car</span><b id="s-car"></b></div>
-      <button id="btn-menu" class="btn ghost small" title="Back to title">Menu</button>
+      <div class="stat wanted" title="Wanted level. Killing cops raises it; it cools off day by day."><span>Wanted</span><b id="s-wanted"></b></div>
+      <div class="header-btns">
+        <button id="btn-phone" class="btn small phone-btn" title="Your contacts"><img src="assets/phone.webp" alt="" /> Phone <span id="phone-count"></span></button>
+        <button id="btn-menu" class="btn ghost small" title="Back to title">Menu</button>
+      </div>
     </header>
 
     <div class="layout">
@@ -77,6 +80,10 @@
         <section class="panel">
           <h3 id="travel-title">Take the subway to…</h3>
           <div id="travel" class="travel"></div>
+        </section>
+        <section class="panel" id="crew-panel">
+          <div class="panel-head"><h3>Your crew</h3><span id="crew-wages" class="muted small"></span></div>
+          <div id="crew-list" class="crew-list"></div>
         </section>
         <section class="panel">
           <h3>Street log</h3>

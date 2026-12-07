@@ -1,13 +1,16 @@
-import { CONFIG, DRUGS, LOCATIONS, GUNS, CARS, CREW } from "./data.js";
+import { CONFIG, HEAT, DRUGS, LOCATIONS, COUNTRIES, GUNS, CARS, CREW, FOREIGN_SHOPS } from "./data.js";
 import * as G from "./game.js";
 import { priceChart, LOC_COLORS } from "./chart.js";
 import { createGetaway, createShellGame } from "./minigames.js";
+import { createShootout } from "./shootout.js";
 
 const SAVE_KEY = "dopewars.save.v1";
 const SCORES_KEY = "dopewars.scores.v1";
 const $ = (sel) => document.querySelector(sel);
 const money = (n) => `${n < 0 ? "-" : ""}$${G.fmt(Math.abs(n))}`;
 const img = (name) => `assets/${name}.webp`;
+const STAR_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.2 6.8.8-5 4.7 1.3 6.7L12 17.6l-6 3.3 1.3-6.7-5-4.7 6.8-.8z"/></svg>`;
+const starsHtml = (n) => `<span class="stars" role="img" aria-label="${n} of 5 stars">${Array.from({ length: 5 }, (_, i) => `<i class="${i < n ? "on" : ""}">${STAR_SVG}</i>`).join("")}</span>`;
 
 let state = null;
 let busy = false; // true while an event chain is being shown
@@ -32,20 +35,30 @@ function recordScore(s) {
 // ---------- modal ----------
 const modal = $("#modal");
 modal.addEventListener("cancel", (e) => e.preventDefault()); // Esc can't skip events
+let modalResolve = null;
+
+function closeModal(value) {
+  if (modal.open) modal.close();
+  const r = modalResolve;
+  modalResolve = null;
+  r?.(value);
+}
 
 /**
- * Shows the modal and resolves with the value of the pressed button.
+ * Shows the modal and resolves with the value of the pressed button (or closeModal(value)).
  * buttons: [{ label, value, kind, onClick }]; onClick may return an error string to keep the modal open.
  */
-function showModal({ title, text = "", image, content, buttons = [{ label: "OK", value: "ok", kind: "primary" }] }) {
+function showModal({ title, text = "", image, content, wide = false, buttons = [{ label: "OK", value: "ok", kind: "primary" }] }) {
   return new Promise((resolve) => {
+    modalResolve = resolve;
+    modal.classList.toggle("wide", wide);
     $("#modal-title").textContent = title;
     $("#modal-text").innerHTML = text;
     $("#modal-error").textContent = "";
     const imgBox = $("#modal-img");
     imgBox.hidden = !image;
     if (image) imgBox.style.backgroundImage = `url('${img(image)}')`;
-    imgBox.classList.toggle("icon", !!image && /^(drug-|car-|gun$|coat$|armor$)/.test(image));
+    imgBox.classList.toggle("icon", !!image && /^(drug-|car-|gun$|coat$|armor$|phone$)/.test(image));
     const c = $("#modal-content");
     c.replaceChildren();
     if (content) c.append(content);
@@ -61,15 +74,16 @@ function showModal({ title, text = "", image, content, buttons = [{ label: "OK",
           const err = b.onClick();
           if (err) { $("#modal-error").textContent = err; return; }
         }
-        modal.close();
-        resolve(b.value);
+        closeModal(b.value);
       });
       bar.append(el);
     }
     if (!modal.open) modal.showModal();
-    bar.querySelector(".primary")?.focus();
+    modal.scrollTop = 0;
+    bar.querySelector(".primary:not(:disabled)")?.focus();
   });
 }
+const setNote = (t) => { $("#modal-error").textContent = t || ""; };
 
 // Quantity picker with slider and max button.
 function quantityInput(max, initial = max) {
@@ -119,10 +133,29 @@ async function askAmount({ title, text, image, max, initial, actionLabel, action
   render();
 }
 
+function button(label, kind, onClick, disabled = false) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = `btn ${kind}`;
+  b.textContent = label;
+  b.disabled = disabled;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
 // ---------- rendering ----------
+const SERVICES = {
+  shark: ["Loan shark", () => openShark()], bank: ["Bank", () => openBank()], gunshop: ["Gun shop", () => openGunShop()],
+  hospital: ["Doctor", () => openHospital()], carlot: ["Car lot", () => openCarLot()], hideout: ["Crew hideout", () => openHideout()],
+  informant: ["Informant", () => openInformant()], shellgame: ["Shell game", () => openShellGame()], airport: ["Airport", () => openAirport()],
+  armsdealer: ["Arms dealer", () => openArmsDealer()], hideaway: ["Motel (lay low)", () => openHideaway()],
+  mercado: ["Mercado", () => openForeignShop()], cartel: ["Cartel back room", () => openForeignShop()], muaythai: ["Muay Thai camp", () => openForeignShop()],
+  flyhome: ["Fly home", () => doFlyHome()],
+};
+
 function render() {
   const s = state;
-  const loc = G.locById(s.location);
+  const place = G.placeById(s.location);
   $("#s-day").textContent = `${s.day} / ${s.maxDays}`;
   $("#s-cash").textContent = money(s.cash);
   $("#s-bank").textContent = money(s.bank);
@@ -131,30 +164,22 @@ function render() {
   $("#s-health-bar").style.width = `${s.health}%`;
   $("#s-health-bar").className = s.health < 30 ? "low" : s.health < 60 ? "mid" : "";
   $("#s-coat").textContent = `${G.carried(s)} / ${G.capacity(s)}`;
-  $("#s-guns").textContent = G.firepower(s) ? `${G.firepower(s)}${s.armor ? " +vest" : ""}` : s.armor ? "Vest" : "None";
-  const crewN = s.crew.mule + s.crew.muscle;
-  $("#s-crew").textContent = crewN ? `${s.crew.mule}M ${s.crew.muscle}G` : "None";
-  $("#s-crew").parentElement.title = crewN ? `${s.crew.mule} mules, ${s.crew.muscle} muscle. Wages ${money(G.dailyWages(s))}/day` : "Hire crew at the Ghetto hideout";
-  $("#s-car").textContent = s.car ? G.carById(s.car).name : "None";
+  const fp = Math.round(G.firepower(s) * 10) / 10;
+  $("#s-guns").textContent = fp ? `${fp}${s.armor ? " +vest" : ""}` : s.armor ? "Vest" : "None";
+  $("#s-car").textContent = s.abroad ? (s.car ? "Parked" : "None") : s.car ? G.carById(s.car).name : "None";
+  $("#s-wanted").innerHTML = starsHtml(G.stars(s));
+  $(".stat.wanted").classList.toggle("hot", G.stars(s) >= HEAT.noWaitStars);
+  $("#phone-count").textContent = G.knownContacts(s).length ? `(${G.knownContacts(s).length})` : "";
   document.querySelector(".stat.debt").classList.toggle("clear", s.debt === 0);
 
-  $("#hero").style.backgroundImage = `linear-gradient(to top, rgba(8,8,14,.95), rgba(8,8,14,.1) 60%), url('${img(loc.image)}')`;
-  $("#loc-name").textContent = loc.name;
+  $("#hero").style.backgroundImage = `linear-gradient(to top, rgba(8,8,14,.95), rgba(8,8,14,.1) 60%), url('${img(place.image)}')`;
+  $("#loc-name").textContent = place.name;
+  $("#hero").classList.toggle("abroad", !!s.abroad);
 
   // services
   const sv = $("#services");
-  sv.replaceChildren();
-  const svc = {
-    shark: ["Loan shark", openShark], bank: ["Bank", openBank], gunshop: ["Gun shop", openGunShop], hospital: ["Doctor", openHospital],
-    carlot: ["Car lot", openCarLot], hideout: ["Crew hideout", openHideout], informant: ["Informant", openInformant], shellgame: ["Shell game", openShellGame],
-  };
-  for (const id of loc.services) {
-    const b = document.createElement("button");
-    b.className = "btn service";
-    b.textContent = svc[id][0];
-    b.addEventListener("click", svc[id][1]);
-    sv.append(b);
-  }
+  const services = s.abroad ? [place.shop, "flyhome"] : place.services;
+  sv.replaceChildren(...services.map((id) => button(SERVICES[id][0], `service ${id === "flyhome" || id === "airport" ? "fly" : ""}`, SERVICES[id][1])));
 
   // market
   const tb = $("#market");
@@ -166,9 +191,10 @@ function render() {
     if (price === undefined) tr.className = "unavailable";
     let trend = "";
     if (price !== undefined && inv.qty > 0) trend = price > inv.cost ? "up" : price < inv.cost ? "down" : "";
+    const cheapHere = s.abroad && place.cheap === d.id;
     tr.innerHTML = `
       <td><img src="${img(`drug-${d.id}`)}" alt="" loading="lazy" /></td>
-      <td class="name"><button class="link" title="Show price history">${d.name}</button></td>
+      <td class="name"><button class="link" title="Show price history">${d.name}</button>${cheapHere ? ' <span class="deal">local specialty</span>' : ""}</td>
       <td class="price">${price === undefined ? "<span class=muted>none here</span>" : money(price)}</td>
       <td>${inv.qty || "<span class=muted>0</span>"}</td>
       <td class="${trend}">${inv.qty ? money(inv.cost) : ""}</td>
@@ -178,71 +204,19 @@ function render() {
       renderChart();
       document.querySelector("#chart").scrollIntoView({ behavior: "smooth", block: "center" });
     });
-    tr.classList.toggle("charted", d.id === chartDrug);
-    const actions = tr.querySelector(".actions");
-    const buyB = button("Buy", "small primary", () => openBuy(d), price === undefined || G.maxBuy(s, d.id) === 0);
-    const sellB = button("Sell", "small", () => openSell(d), price === undefined || inv.qty === 0);
-    actions.append(buyB, sellB);
+    tr.querySelector(".actions").append(
+      button("Buy", "small primary", () => openBuy(d), price === undefined || G.maxBuy(s, d.id) === 0),
+      button("Sell", "small", () => openSell(d), price === undefined || inv.qty === 0),
+    );
     tb.append(tr);
   }
 
   renderChart();
-
-  // travel
-  const tv = $("#travel");
-  tv.replaceChildren();
-  if (G.isLastDay(s)) {
-    $("#travel-title").textContent = "Last day. Sell up and cash out.";
-    const b = button("End the game", "primary big", finishGame);
-    tv.append(b);
-  } else {
-    $("#travel-title").textContent = "Take the subway to…";
-    const tipLoc = s.tip && s.day <= s.tip.expires ? s.tip.loc : null;
-    const tag = (l) => l.id === s.location ? "<em>You are here</em>" : l.id === tipLoc ? `<em class="tip">Tip: ${G.drugById(s.tip.drug).name}</em>` : "";
-    const toggle = document.createElement("div");
-    toggle.className = "seg small view-toggle";
-    for (const v of ["map", "list"]) {
-      const b = document.createElement("button");
-      b.type = "button";
-      b.textContent = v === "map" ? "Map" : "List";
-      b.setAttribute("aria-pressed", String(travelView === v));
-      b.addEventListener("click", () => { travelView = v; localStorage.setItem("dopewars.view", v); render(); });
-      toggle.append(b);
-    }
-    tv.append(toggle);
-    if (travelView === "map") {
-      const map = document.createElement("div");
-      map.className = "citymap";
-      map.style.backgroundImage = `url('${img("map")}')`;
-      for (const l of LOCATIONS) {
-        const b = document.createElement("button");
-        b.className = `pin${l.id === s.location ? " here" : ""}${l.id === tipLoc ? " tipped" : ""}${l.map.x > 65 ? " flip" : ""}`;
-        b.style.left = `${l.map.x}%`;
-        b.style.top = `${l.map.y}%`;
-        b.style.setProperty("--c", LOC_COLORS[l.id]);
-        b.disabled = l.id === s.location;
-        b.title = l.id === s.location ? `${l.name} (you are here)` : `Travel to ${l.name}`;
-        b.innerHTML = `<i></i><span>${l.name}</span>`;
-        b.addEventListener("click", () => doTravel(l.id));
-        map.append(b);
-      }
-      tv.append(map);
-    } else {
-      for (const l of LOCATIONS) {
-        const b = document.createElement("button");
-        b.className = "travel-btn";
-        b.disabled = l.id === s.location;
-        b.style.backgroundImage = `linear-gradient(to right, rgba(8,8,14,.85), rgba(8,8,14,.3)), url('${img(l.image)}')`;
-        b.innerHTML = `<span>${l.name}</span>${tag(l)}`;
-        b.addEventListener("click", () => doTravel(l.id));
-        tv.append(b);
-      }
-    }
-  }
+  renderTravel();
+  renderCrew();
 
   // log
-  const log = $("#log");
-  log.replaceChildren(...s.log.slice(0, 25).map((e) => {
+  $("#log").replaceChildren(...s.log.slice(0, 25).map((e) => {
     const li = document.createElement("li");
     li.innerHTML = `<span class="muted">D${e.day}</span> `;
     li.append(e.text);
@@ -252,33 +226,131 @@ function render() {
   save();
 }
 
+function renderTravel() {
+  const s = state;
+  const tv = $("#travel");
+  tv.replaceChildren();
+  if (G.isLastDay(s)) {
+    $("#travel-title").textContent = "Last day. Sell up and cash out.";
+    tv.append(button("End the game", "primary big", finishGame));
+    return;
+  }
+  if (s.abroad) {
+    const c = G.countryById(s.abroad.country);
+    $("#travel-title").textContent = `You're in ${c.short}`;
+    const info = document.createElement("div");
+    info.className = "abroad-info";
+    info.innerHTML = `<p><b>${G.drugById(c.cheap).name}</b> is the local specialty and dirt cheap here.</p>
+      <p class="muted">No bank out here, so it's cash only. Your guns and car are back in New York. Your return ticket is paid for.</p>`;
+    tv.append(info, button("Fly home to Queens", "primary big", doFlyHome));
+    return;
+  }
+  $("#travel-title").textContent = "Take the subway to…";
+  const tipLoc = s.tip && s.day <= s.tip.expires ? s.tip.loc : null;
+  const tag = (l) => l.id === s.location ? "<em>You are here</em>" : l.id === tipLoc ? `<em class="tip">Tip: ${G.drugById(s.tip.drug).name}</em>` : "";
+  const toggle = document.createElement("div");
+  toggle.className = "seg small view-toggle";
+  for (const v of ["map", "list"]) {
+    const b = button(v === "map" ? "Map" : "List", "", () => { travelView = v; localStorage.setItem("dopewars.view", v); render(); });
+    b.setAttribute("aria-pressed", String(travelView === v));
+    toggle.append(b);
+  }
+  tv.append(toggle);
+  const places = G.openLocations(s);
+  if (travelView === "map") {
+    const map = document.createElement("div");
+    map.className = "citymap";
+    map.style.backgroundImage = `url('${img("map")}')`;
+    for (const l of places) {
+      const b = document.createElement("button");
+      b.className = `pin${l.id === s.location ? " here" : ""}${l.id === tipLoc ? " tipped" : ""}${l.map.x > 65 ? " flip" : ""}${l.locked ? " secret" : ""}`;
+      b.style.left = `${l.map.x}%`;
+      b.style.top = `${l.map.y}%`;
+      b.style.setProperty("--c", LOC_COLORS[l.id]);
+      b.disabled = l.id === s.location;
+      b.title = l.id === s.location ? `${l.name} (you are here)` : `Travel to ${l.name}`;
+      b.innerHTML = `<i></i><span>${l.name}</span>`;
+      b.addEventListener("click", () => doTravel(l.id));
+      map.append(b);
+    }
+    tv.append(map);
+    const hidden = LOCATIONS.filter((l) => !G.isUnlocked(s, l.id)).length;
+    if (hidden) {
+      const p = document.createElement("p");
+      p.className = "map-note muted";
+      p.textContent = `${hidden} spot${hidden === 1 ? "" : "s"} still off your map. Someone who drives this city for a living might know.`;
+      tv.append(p);
+    }
+  } else {
+    for (const l of places) {
+      const b = document.createElement("button");
+      b.className = "travel-btn";
+      b.disabled = l.id === s.location;
+      b.style.backgroundImage = `linear-gradient(to right, rgba(8,8,14,.85), rgba(8,8,14,.3)), url('${img(l.image)}')`;
+      b.innerHTML = `<span>${l.name}</span>${tag(l)}`;
+      b.addEventListener("click", () => doTravel(l.id));
+      tv.append(b);
+    }
+  }
+}
+
+function statBar(label, value, max, cls = "") {
+  return `<div class="cstat ${cls}"><span>${label}</span><i class="bar"><i style="width:${Math.max(0, Math.min(100, (value / max) * 100))}%"></i></i><b>${value}</b></div>`;
+}
+
+function renderCrew() {
+  const s = state;
+  const list = $("#crew-list");
+  $("#crew-wages").textContent = s.crew.length ? `${money(G.dailyWages(s))}/day` : "";
+  if (!s.crew.length) {
+    list.innerHTML = `<p class="muted small">No crew yet. Hire mules and muscle at the crew hideout in the Ghetto.</p>`;
+    return;
+  }
+  const here = new Set(G.activeCrew(s).map((m) => m.id));
+  list.replaceChildren(...s.crew.map((m) => {
+    const r = G.roleById(m.role);
+    const card = document.createElement("div");
+    card.className = `crew-card ${m.role}${here.has(m.id) ? "" : " away"}`;
+    card.innerHTML = `
+      <img src="${img(r.image)}" alt="" />
+      <div class="crew-main">
+        <div class="crew-name"><b>${m.name}</b> <span class="muted">${r.name} · Lv ${m.level}</span>${s.abroad ? `<em>${here.has(m.id) ? "with you" : "in NYC"}</em>` : ""}</div>
+        ${statBar("HP", m.hp, m.maxHp, m.hp < m.maxHp * 0.4 ? "low" : "")}
+        ${G.isFighter(m) ? statBar("Aim", m.aim, 100, "aim") : statBar("Carry", m.carry, 100, "carry")}
+        ${statBar("Loyal", m.loyalty, 100, "loyal")}
+        <div class="crew-foot muted">${money(G.memberWage(m))}/day${G.isFighter(m) ? ` · ${m.kills} kill${m.kills === 1 ? "" : "s"}` : ""}</div>
+      </div>`;
+    const btns = document.createElement("div");
+    btns.className = "crew-btns";
+    btns.append(
+      button("Upgrade", "small primary", () => openUpgrade(m.id)),
+      button("Let go", "small ghost", () => {
+        if (!confirm(`Let ${m.name} go?`)) return;
+        const err = G.fire(s, m.id);
+        if (err) alert(err);
+        render();
+      }),
+    );
+    card.querySelector(".crew-main").append(btns);
+    return card;
+  }));
+}
+
 function renderChart() {
   const s = state;
-  const tabs = $("#chart-tabs");
-  tabs.replaceChildren(...DRUGS.map((d) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = d.name;
+  $("#chart-tabs").replaceChildren(...DRUGS.map((d) => {
+    const b = button(d.name, "", () => { chartDrug = d.id; renderChart(); });
     b.setAttribute("role", "tab");
     b.setAttribute("aria-selected", String(d.id === chartDrug));
-    b.addEventListener("click", () => { chartDrug = d.id; renderChart(); });
     return b;
   }));
   const drug = G.drugById(chartDrug);
   $("#chart").innerHTML = priceChart(s.history, drug, { day: s.day, avgCost: s.inventory[drug.id].cost });
   const seen = new Set(s.history.filter((h) => h.prices[drug.id] !== undefined).map((h) => h.loc));
-  $("#chart-legend").innerHTML = LOCATIONS.map((l) =>
-    `<span class="${seen.has(l.id) ? "" : "unseen"}"><i style="background:${LOC_COLORS[l.id]}"></i>${l.name}</span>`).join("");
+  const places = [...G.openLocations(s), ...COUNTRIES.filter((c) => s.unlocked.countries.includes(c.id))];
+  $("#chart-legend").innerHTML = places.map((l) =>
+    `<span class="${seen.has(l.id) ? "" : "unseen"}"><i style="background:${LOC_COLORS[l.id]}"></i>${l.short || l.name}</span>`).join("");
   document.querySelectorAll("#market tr").forEach((tr, i) => tr.classList.toggle("charted", DRUGS[i].id === chartDrug));
-}
-
-function button(label, kind, onClick, disabled = false) {
-  const b = document.createElement("button");
-  b.className = `btn ${kind}`;
-  b.textContent = label;
-  b.disabled = disabled;
-  b.addEventListener("click", onClick);
-  return b;
 }
 
 // ---------- market actions ----------
@@ -309,7 +381,7 @@ function openSell(d) {
   });
 }
 
-// ---------- services ----------
+// ---------- NYC services ----------
 async function openShark() {
   const s = state;
   const choice = await showModal({
@@ -354,34 +426,48 @@ async function openBank() {
   render();
 }
 
+function gunRow(s, g) {
+  const row = document.createElement("div");
+  row.className = "shop-row";
+  row.innerHTML = `<img src="${img("gun")}" alt="" /><div><b>${g.name}</b><span class="muted">${g.damage} damage · ${g.clip}-round clip · ${CONFIG.gunCapacity} pockets</span></div>`;
+  row.append(button(`Buy ${money(g.price)}`, "small primary", () => {
+    setNote(G.buyGun(s, g.id) || `Bought a ${g.name}. You now carry ${s.guns.length} gun(s).`);
+    render();
+  }));
+  return row;
+}
+
 async function openGunShop() {
   const s = state;
   const list = document.createElement("div");
   list.className = "shop-list";
-  for (const g of GUNS) {
-    const row = document.createElement("div");
-    row.className = "shop-row";
-    row.innerHTML = `<img src="${img("gun")}" alt="" /><div><b>${g.name}</b><span class="muted">Firepower ${g.damage} · takes ${CONFIG.gunCapacity} pockets</span></div>`;
-    row.append(button(`Buy ${money(g.price)}`, "small primary", () => {
-      const err = G.buyGun(s, g.id);
-      $("#modal-error").textContent = err || `Bought a ${g.name}. You now carry ${s.guns.length} gun(s).`;
-      render();
-    }));
-    list.append(row);
-  }
+  for (const g of GUNS.filter((x) => !x.dealerOnly)) list.append(gunRow(s, g));
   const vest = document.createElement("div");
   vest.className = "shop-row";
   vest.innerHTML = `<img src="${img("armor")}" alt="" /><div><b>Kevlar vest</b><span class="muted">Stops ${CONFIG.armorReduction * 100}% of bullet damage · no pockets used</span></div>`;
   vest.append(button(s.armor ? "Owned" : `Buy ${money(CONFIG.armorPrice)}`, "small primary", (ev) => {
     const err = G.buyArmor(s);
-    $("#modal-error").textContent = err || "You strap on the vest.";
+    setNote(err || "You strap on the vest.");
     if (!err) { ev.target.textContent = "Owned"; ev.target.disabled = true; }
     render();
   }, s.armor));
   list.append(vest);
   await showModal({
     title: "Gun Shop", image: "gunshop",
-    text: `<p>"No questions asked." You carry ${s.guns.length}/${CONFIG.maxGuns} guns, firepower ${G.firepower(s)}.</p>`,
+    text: `<p>"No questions asked." You carry ${s.guns.length}/${CONFIG.maxGuns} guns. In a shootout you use your best one.</p>`,
+    content: list, buttons: [{ label: "Leave", value: "leave", kind: "primary" }],
+  });
+  render();
+}
+
+async function openArmsDealer() {
+  const s = state;
+  const list = document.createElement("div");
+  list.className = "shop-list";
+  for (const g of GUNS.filter((x) => x.dealerOnly)) list.append(gunRow(s, g));
+  await showModal({
+    title: "Dockside Arms Dealer", image: "armsdealer",
+    text: `<p>"Military surplus. Fell off a boat." Things you won't find in Brooklyn.</p>`,
     content: list, buttons: [{ label: "Leave", value: "leave", kind: "primary" }],
   });
   render();
@@ -390,13 +476,15 @@ async function openGunShop() {
 async function openHospital() {
   const s = state;
   const cost = G.healCost(s);
+  const crewCost = G.crewHealCost(s);
   await showModal({
     title: "Back-alley Doctor", image: "hospital",
-    text: cost === 0 ? "<p>\"You look fine to me. Get out of here.\"</p>"
-      : `<p>"I can patch you up to full health for <b>${money(cost)}</b>."</p>`,
+    text: `<p>${cost ? `"I can patch you up to full health for <b>${money(cost)}</b>."` : `"You look fine to me."`}</p>
+      ${s.crew.length ? `<p>${crewCost ? `Fixing up your crew costs <b>${money(crewCost)}</b>.` : "Your crew is in good shape."}</p>` : ""}`,
     buttons: [
       { label: "Leave", value: "leave", kind: "ghost" },
-      ...(cost > 0 ? [{ label: "Heal", value: "heal", kind: "primary", onClick: () => G.heal(s) }] : []),
+      ...(crewCost > 0 ? [{ label: "Heal crew", value: "crew", onClick: () => G.healCrew(s) }] : []),
+      ...(cost > 0 ? [{ label: "Heal me", value: "heal", kind: "primary", onClick: () => G.heal(s) }] : []),
     ],
   });
   render();
@@ -417,45 +505,75 @@ async function openCarLot() {
         <span class="muted blurb">${c.blurb}</span></div>`;
       const label = owned ? "Yours" : !s.car ? `Buy ${money(cost)}` : cost >= 0 ? `Trade up · ${money(cost)}` : `Trade down · +${money(-cost)}`;
       row.append(button(label, "small primary", () => {
-        const err = G.buyCar(s, c.id);
-        $("#modal-error").textContent = err || `The ${c.name} is yours. Keys are in it.`;
+        setNote(G.buyCar(s, c.id) || `The ${c.name} is yours. Keys are in it.`);
         render(); draw();
       }, owned));
       return row;
     }));
     $("#modal-text").innerHTML = `<p>"Cash only, no paperwork, no questions!" A car adds cargo space and helps you outrun the cops.${s.car ? ` Eddie will give you <b>${money(G.tradeInValue(s))}</b> for your ${G.carById(s.car).name}.` : ""}</p>`;
   };
-  const p = showModal({
-    title: "Crazy Eddie's Used Cars", image: "carlot",
-    content: list, buttons: [{ label: "Leave", value: "leave", kind: "primary" }],
-  });
+  const p = showModal({ title: "Crazy Eddie's Used Cars", image: "carlot", content: list, buttons: [{ label: "Leave", value: "leave", kind: "primary" }] });
   draw();
   await p;
   render();
 }
 
-async function openHideout() {
-  const s = state;
+function hireRows(s, roles) {
   const list = document.createElement("div");
   list.className = "shop-list";
   const draw = () => {
-    list.replaceChildren(...CREW.map((r) => {
+    list.replaceChildren(...roles.map((r) => {
       const row = document.createElement("div");
-      row.className = "shop-row crew";
-      row.innerHTML = `<div class="crew-count">${s.crew[r.id]}</div><div><b>${r.name}</b>
-        <span class="muted">${r.blurb}</span><span class="muted">Hire ${money(r.hire)} · wage ${money(r.wage)}/day</span></div>`;
-      const btns = document.createElement("div");
-      btns.className = "row-btns";
-      btns.append(
-        button("Let go", "small ghost", () => { $("#modal-error").textContent = G.fire(s, r.id) || ""; render(); draw(); }, s.crew[r.id] === 0),
-        button("Hire", "small primary", () => { $("#modal-error").textContent = G.hire(s, r.id) || `Welcome aboard.`; render(); draw(); }, s.crew[r.id] >= CONFIG.maxCrewPerRole),
-      );
-      row.append(btns);
+      row.className = "shop-row big";
+      const b = r.base;
+      row.innerHTML = `<img src="${img(r.image)}" alt="" /><div><b>${r.name}</b> <span class="muted">(you have ${G.countRole(s, r.id)})</span>
+        <span class="muted">${r.blurb}</span>
+        <span class="muted">${b.carry ? `Carry ${b.carry}` : `Aim ~${b.aim}`} · HP ~${b.hp} · Hire ${money(r.hire)} · ${money(r.wage)}/day</span></div>`;
+      row.append(button("Hire", "small primary", () => {
+        const err = G.hire(s, r.id);
+        setNote(err || `${s.crew[s.crew.length - 1].name} joins your crew. Check the crew panel to upgrade them.`);
+        render(); draw();
+      }, G.countRole(s, r.id) >= CONFIG.maxCrewPerRole));
       return row;
     }));
-    $("#modal-text").innerHTML = `<p>Wages are paid from your cash every day: currently <b>${money(G.dailyWages(s))}/day</b>. If you can't pay, they walk.</p>`;
   };
-  const p = showModal({ title: "Crew Hideout", image: "hideout", content: list, buttons: [{ label: "Leave", value: "leave", kind: "primary" }] });
+  draw();
+  return list;
+}
+
+async function openHideout() {
+  const s = state;
+  await showModal({
+    title: "Crew Hideout", image: "hideout",
+    text: `<p>Wages come out of your cash every day (now <b>${money(G.dailyWages(s))}/day</b>). If you can't pay, they walk. Disloyal mules sometimes run off with product.</p>`,
+    content: hireRows(s, CREW.filter((r) => !r.special)), buttons: [{ label: "Leave", value: "leave", kind: "primary" }],
+  });
+  render();
+}
+
+async function openUpgrade(memberId) {
+  const s = state;
+  const box = document.createElement("div");
+  box.className = "shop-list";
+  const draw = () => {
+    const m = s.crew.find((x) => x.id === memberId);
+    if (!m) return closeModal();
+    $("#modal-title").textContent = `${m.name} · Level ${m.level}`;
+    $("#modal-text").innerHTML = `<p>Each upgrade costs <b>${money(G.upgradeCost(m))}</b> (goes up with level). Higher level means a higher wage: now ${money(G.memberWage(m))}/day.</p>`;
+    box.replaceChildren(...G.upgradesFor(m).map((u) => {
+      const row = document.createElement("div");
+      row.className = "shop-row";
+      const cur = m[u.stat];
+      row.innerHTML = `<div class="crew-count small">${cur}</div><div><b>${u.label}</b><span class="muted">${u.text} (max ${u.max})</span></div>`;
+      row.append(button(cur >= u.max ? "Maxed" : `Buy ${money(G.upgradeCost(m))}`, "small primary", () => {
+        setNote(G.upgradeMember(s, m.id, u.id) || "Done.");
+        render(); draw();
+      }, cur >= u.max));
+      return row;
+    }));
+  };
+  const m = s.crew.find((x) => x.id === memberId);
+  const p = showModal({ title: m.name, image: G.roleById(m.role).image, content: box, buttons: [{ label: "Done", value: "ok", kind: "primary" }] });
   draw();
   await p;
   render();
@@ -470,7 +588,7 @@ async function openInformant() {
     return;
   }
   const price = G.tipPrice(s);
-  await showModal({
+  const v = await showModal({
     title: "The Informant", image: "informant",
     text: `<p>A twitchy guy on a bench waves you over. "Psst. For <b>${money(price)}</b> I'll tell you where prices are about to go through the roof."</p>
       <p class="muted">Tips are usually right. Usually.</p>`,
@@ -478,10 +596,9 @@ async function openInformant() {
       { label: "No thanks", value: "no", kind: "ghost" },
       { label: `Pay ${money(price)}`, value: "yes", kind: "primary", disabled: s.cash < price, onClick: () => G.buyTip(s) },
     ],
-  }).then(async (v) => {
-    render();
-    if (v === "yes") await openInformant();
   });
+  render();
+  if (v === "yes") await openInformant();
 }
 
 async function openShellGame() {
@@ -499,6 +616,186 @@ async function openShellGame() {
   render();
 }
 
+async function openHideaway() {
+  const s = state;
+  const v = await showModal({
+    title: "Seaside Motel", image: "hideaway",
+    text: `<p>A motel where nobody asks your name. Spend a day here for <b>${money(G.layLowPrice)}</b> and your wanted level drops by about ${Math.round(HEAT.layLow / HEAT.starSize)} stars' worth.</p>
+      <p>Wanted level now: ${starsHtml(G.stars(s))}</p><p class="muted">The day still passes: interest and wages too.</p>`,
+    buttons: [{ label: "Leave", value: "no", kind: "ghost" }, { label: "Lay low for a day", value: "yes", kind: "primary", disabled: s.cash < G.layLowPrice || G.isLastDay(s) }],
+  });
+  if (v !== "yes") return;
+  const r = G.layLow(s);
+  if (typeof r === "string") return showModal({ title: "Can't do it", text: `<p>${r}</p>` });
+  await runEvents(r.events);
+}
+
+// ---------- phone ----------
+async function openPhone() {
+  if (busy) return;
+  const s = state;
+  const box = document.createElement("div");
+  box.className = "shop-list";
+  const draw = () => {
+    const known = G.knownContacts(s);
+    if (!known.length) {
+      box.innerHTML = `<p class="muted">No contacts yet. Keep your eyes open. You'll meet people around the city.</p>`;
+      return;
+    }
+    box.replaceChildren(...known.map((c) => {
+      const offer = G.contactOffer(s, c.id);
+      const abroadBlock = s.abroad && c.id === "supplier";
+      const row = document.createElement("div");
+      row.className = "shop-row big contact";
+      row.innerHTML = `<img src="${img(c.image)}" alt="" /><div><b>${c.name}</b><span class="muted">${c.blurb}</span>
+        <span class="offer">${abroadBlock ? `"I only deliver in New York, sweetheart."` : offer.text}</span>${offer.note ? `<span class="muted">${offer.note}</span>` : ""}</div>`;
+      row.append(button(offer.label || "Call", "small primary", () => {
+        const r = G.callContact(s, c.id);
+        if (typeof r === "string") setNote(r);
+        else { setNote(""); showCallResult(c, r); }
+        render(); draw();
+      }, offer.disabled || abroadBlock || s.cash < (offer.price || 0)));
+      return row;
+    }));
+  };
+  const p = showModal({ title: "Your Phone", image: "phone", text: `<p>Contacts you've met. Any of them might take your money and run.</p>`, content: box, buttons: [{ label: "Hang up", value: "ok", kind: "primary" }] });
+  draw();
+  await p;
+  render();
+}
+function showCallResult(c, r) {
+  const div = document.createElement("div");
+  div.className = `call-result ${r.scammed ? "bad" : "good"}`;
+  div.textContent = r.text;
+  $("#modal-content").prepend(div);
+}
+
+// ---------- flights ----------
+async function openAirport() {
+  const s = state;
+  const unlocked = COUNTRIES.filter((c) => s.unlocked.countries.includes(c.id));
+  if (!unlocked.length) {
+    await showModal({ title: "JFK Airport", image: "airport",
+      text: `<p>Flights to places where product is cheap don't show up on the departures board. You'd need a pilot who doesn't ask questions.</p>` });
+    return;
+  }
+  const box = document.createElement("div");
+  const selected = new Set(s.crew.filter((m) => m.role === "mule").map((m) => m.id));
+  let choice = null;
+  const draw = () => {
+    box.innerHTML = "";
+    const crewBox = document.createElement("div");
+    crewBox.className = "fly-crew";
+    if (s.crew.length) {
+      crewBox.innerHTML = `<p><b>Bring crew</b> <span class="muted">(extra ticket each)</span></p>`;
+      for (const m of s.crew) {
+        const lab = document.createElement("label");
+        lab.className = "check";
+        lab.innerHTML = `<input type="checkbox" ${selected.has(m.id) ? "checked" : ""} /> ${m.name} <span class="muted">${G.roleById(m.role).name}${m.role === "mule" ? `, carries ${m.carry}` : `, aim ${m.aim}`}</span>`;
+        lab.querySelector("input").addEventListener("change", (e) => { e.target.checked ? selected.add(m.id) : selected.delete(m.id); draw(); });
+        crewBox.append(lab);
+      }
+    }
+    const list = document.createElement("div");
+    list.className = "shop-list";
+    for (const c of unlocked) {
+      const ids = [...selected];
+      const cost = G.flightCost(c.id, ids);
+      const problem = G.flightProblem(s, c.id, ids);
+      const row = document.createElement("div");
+      row.className = "shop-row big";
+      row.innerHTML = `<img src="${img(c.image)}" alt="" /><div><b>${c.name}</b>
+        <span class="muted">Cheap <b>${G.drugById(c.cheap).name}</b> · ${FOREIGN_SHOPS[c.shop].name}</span>
+        <span class="muted">Round trip ${money(G.fareFor(c.id))}${ids.length ? ` + ${ids.length} × ${money(G.crewFare(c.id))} crew` : ""} = <b>${money(cost)}</b></span>
+        ${problem ? `<span class="warn">${problem}</span>` : ""}</div>`;
+      row.append(button("Fly", "small primary", () => { choice = { country: c.id, crew: ids }; closeModal("fly"); }, !!problem));
+      list.append(row);
+    }
+    box.append(crewBox, list);
+  };
+  draw();
+  const v = await showModal({
+    title: "JFK Airport", image: "airport",
+    text: `<p>Ricky's flights leave tonight. Guns and your car stay in New York. There's no bank abroad, so bring cash. You can only bring what fits in your coat and your mules' bags, and customs may search you on the way back.</p>`,
+    content: box, buttons: [{ label: "Leave", value: "leave", kind: "ghost" }],
+  });
+  if (v !== "fly" || !choice) return;
+  if (busy) return;
+  busy = true;
+  try {
+    const r = G.flyTo(s, choice.country, choice.crew);
+    if (typeof r === "string") { await showModal({ title: "Can't board", text: `<p>${r}</p>` }); return; }
+    render();
+    await presentEvents(r.events);
+  } finally { busy = false; }
+}
+
+async function doFlyHome() {
+  const s = state;
+  if (busy || !s.abroad) return;
+  const units = G.drugUnits(s);
+  const v = await showModal({
+    title: "Fly home?", image: "airport",
+    text: `<p>Fly back to Queens. It takes a day.</p>${units ? `<p>You're bringing <b>${units}</b> units through customs.${s.passport ? " Your fake passport should help." : " A fake passport would help."}</p>` : ""}`,
+    buttons: [{ label: "Stay", value: "no", kind: "ghost" }, { label: "Fly home", value: "yes", kind: "primary" }],
+  });
+  if (v !== "yes") return;
+  busy = true;
+  try {
+    const r = G.flyHome(s);
+    if (typeof r === "string") return;
+    render();
+    await presentEvents(r.events);
+  } finally { busy = false; }
+}
+
+async function openForeignShop() {
+  const s = state;
+  const country = G.countryById(s.location);
+  const shop = FOREIGN_SHOPS[country.shop];
+  const box = document.createElement("div");
+  box.className = "shop-list";
+  const draw = () => {
+    box.replaceChildren();
+    if (shop.item) {
+      const it = shop.item;
+      const row = document.createElement("div");
+      row.className = "shop-row";
+      const owned = s.items.includes(it.id);
+      row.innerHTML = `<div class="crew-count small">1x</div><div><b>${it.name}</b><span class="muted">${it.text}</span></div>`;
+      row.append(button(owned ? "Owned" : `Buy ${money(it.price)}`, "small primary", () => { setNote(G.buyForeignItem(s) || `You got the ${it.name}.`); render(); draw(); }, owned));
+      box.append(row);
+    }
+    if (shop.hires) box.append(hireRows(s, [G.roleById(shop.hires)]));
+    if (country.shop === "muaythai") {
+      const here = G.activeCrew(s);
+      if (!here.length) {
+        const p = document.createElement("p");
+        p.className = "muted";
+        p.textContent = "You didn't bring any crew to train. Bring them next time (pick them at the airport).";
+        box.append(p);
+      }
+      for (const m of here) {
+        const row = document.createElement("div");
+        row.className = "shop-row";
+        row.innerHTML = `<img src="${img(G.roleById(m.role).image)}" alt="" /><div><b>${m.name}</b><span class="muted">Lv ${m.level} · ${G.upgradesFor(m).map((u) => `${u.id === "hp" ? "HP" : u.stat} ${m[u.stat]}`).join(" · ")}</span></div>`;
+        row.append(button(`Train ${money(shop.trainCost)}`, "small primary", () => { setNote(G.campTrain(s, m.id) || `${m.name} comes back tougher.`); render(); draw(); }));
+        box.append(row);
+      }
+      if (here.length) {
+        const row = document.createElement("div");
+        row.className = "shop-row";
+        row.innerHTML = `<div class="crew-count small">+</div><div><b>Herbal healing</b><span class="muted">Heal everyone you brought</span></div>`;
+        row.append(button(`Heal ${money(shop.healCost)}`, "small primary", () => { setNote(G.healCrew(s, shop.healCost) || "Everyone feels great."); render(); draw(); }));
+        box.append(row);
+      }
+    }
+  };
+  draw();
+  await showModal({ title: shop.name, image: shop.image, text: shop.text ? `<p>${shop.text}</p>` : "", content: box, buttons: [{ label: "Leave", value: "leave", kind: "primary" }] });
+  render();
+}
+
 // ---------- travel & events ----------
 async function doTravel(locId) {
   if (busy) return;
@@ -506,15 +803,25 @@ async function doTravel(locId) {
   try {
     const events = G.travel(state, locId);
     render();
-    for (const ev of events) {
-      await presentEvent(ev);
-      render();
-      if (state.over) break;
-    }
-    if (state.over) return endScreen();
+    await presentEvents(events);
   } finally {
     busy = false;
   }
+}
+
+async function runEvents(events) {
+  if (busy) return;
+  busy = true;
+  try { render(); await presentEvents(events); } finally { busy = false; }
+}
+
+async function presentEvents(events) {
+  for (const ev of events) {
+    await presentEvent(ev);
+    render();
+    if (state.over) break;
+  }
+  if (state.over) return endScreen();
 }
 
 async function presentEvent(ev) {
@@ -535,12 +842,25 @@ async function presentEvent(ev) {
     const g = G.gunById(ev.offer.gunId);
     await showModal({
       title: "Want a piece?", image: "gun",
-      text: `<p>A shady guy in the subway offers you a <b>${g.name}</b> (firepower ${g.damage}) for <b>${money(ev.offer.price)}</b>.</p>`,
+      text: `<p>A shady guy in the subway offers you a <b>${g.name}</b> (${g.damage} damage, ${g.clip}-round clip) for <b>${money(ev.offer.price)}</b>.</p>`,
       buttons: [
         { label: "No thanks", value: "no", kind: "ghost" },
         { label: "Buy it", value: "yes", kind: "primary", onClick: () => G.buyGun(s, g.id, ev.offer.price) },
       ],
     });
+    return;
+  }
+  if (ev.type === "customs") {
+    const v = await showModal({
+      title: "Customs!", image: "customs",
+      text: `<p>A customs agent pulls you aside and opens your bags. He looks at the stash, then at you. "This could go away for <b>${money(ev.bribe)}</b>."</p>`,
+      buttons: [
+        { label: "Let them take it", value: "surrender", kind: "ghost" },
+        { label: `Bribe ${money(ev.bribe)}`, value: "bribe", kind: "primary", disabled: s.cash < ev.bribe },
+      ],
+    });
+    G.resolveCustoms(s, v, ev.bribe);
+    if (v === "surrender") await showModal({ title: "Seized", image: "customs", text: "<p>They take everything and flag your name. Your wanted level goes up.</p>" });
     return;
   }
   if (ev.type === "cops") return runEncounter();
@@ -552,34 +872,62 @@ async function runEncounter() {
   let lines = [`<b>Officer Hardass</b>${dep > 0 ? ` and <b>${dep}</b> ${dep === 1 ? "deputy are" : "deputies are"}` : " is"} chasing you!`];
   while (s.encounter) {
     const e = s.encounter;
-    const fp = G.firepower(s);
+    const st = G.stars(s);
     const clean = !G.isCarryingDrugs(s);
+    const wanted = st >= HEAT.noWaitStars;
+    const crewN = G.fighters(s).length;
     const action = await showModal({
       title: "Cops!", image: "cops",
       text: `<div class="fight-log">${lines.map((l) => `<p>${l}</p>`).join("")}</div>
-        <p class="fight-status">Cops left: <b>${e.cops}</b> · Your health: <b>${s.health}</b> · Firepower: <b>${fp}</b></p>
-        ${clean ? `<p class="clean-note">You aren't carrying any drugs. You can stop and let them search you.</p>` : ""}`,
+        <p class="fight-status">Cops: <b>${e.cops}</b> · Health: <b>${s.health}</b> · Wanted: ${starsHtml(st)}${crewN ? ` · Muscle: <b>${crewN}</b>` : ""}</p>
+        ${clean && !wanted ? `<p class="clean-note">You aren't carrying any drugs. You can stop and let them search you.</p>` : ""}
+        ${clean && wanted ? `<p class="warn">You're clean, but you're wanted. They won't just let you go.</p>` : ""}`,
       buttons: [
         clean
-          ? { label: "Wait for them", value: "wait", kind: "ghost" }
+          ? { label: wanted ? "Wait (wanted)" : "Wait for them", value: "wait", kind: "ghost", disabled: wanted }
           : { label: "Surrender", value: "surrender", kind: "ghost" },
         { label: "Run", value: "run" },
-        { label: fp ? "Fight" : "Fight (no gun)", value: "fight", kind: "primary danger", disabled: fp === 0 },
+        { label: G.canFight(s) ? "Fight" : "Fight (no gun)", value: "fight", kind: "primary danger", disabled: !G.canFight(s) },
       ],
     });
-    let getaway;
-    if (action === "run") getaway = await playGetaway(e.cops);
-    const res = G.encounterAction(s, action, { getaway });
+    let res;
+    if (action === "fight") {
+      const result = await playShootout();
+      res = G.applyShootout(s, result);
+    } else {
+      let getaway;
+      if (action === "run") getaway = await playGetaway(e.cops);
+      res = G.encounterAction(s, action, { getaway });
+      if (getaway) res.lines.unshift({ perfect: "Clean jump!", good: "Good jump.", miss: "You stumbled!" }[getaway]);
+    }
     lines = res.lines;
-    if (getaway) lines.unshift({ perfect: "Clean jump!", good: "Good jump.", miss: "You stumbled!" }[getaway]);
     render();
     if (res.outcome) {
       const msg = { escaped: "Got away", won: "You beat the cops", surrendered: "Busted", released: "Free to go", dead: "Game over" }[res.outcome];
       const hurt = res.outcome !== "dead" && s.health < 60 ? "<p>You're hurt. A doctor in Manhattan can patch you up.</p>" : "";
       await showModal({ title: msg, image: res.outcome === "dead" ? "gameover" : "cops",
-        text: lines.map((l) => `<p>${l}</p>`).join("") + hurt });
+        text: lines.map((l) => `<p>${l}</p>`).join("") + hurt + (res.outcome !== "dead" ? `<p>Wanted level: ${starsHtml(G.stars(s))}</p>` : "") });
     }
   }
+}
+
+async function playShootout() {
+  const s = state;
+  const e = s.encounter;
+  const gun = G.bestGun(s);
+  const sh = createShootout({
+    cops: e.cops, hardass: e.hardass, stars: G.stars(s),
+    background: img(G.placeById(s.location).image),
+    player: { hp: s.health, reduction: G.damageReduction(s) },
+    weapon: gun ? { name: gun.name, damage: gun.damage, clip: gun.clip + Math.max(0, s.guns.length - 1) * 2 } : null,
+    crew: G.fighters(s).map((m) => ({ id: m.id, name: m.name, hp: m.hp, aim: m.aim, role: m.role })),
+  });
+  const p = showModal({ title: "Shootout!", content: sh.el, wide: true, buttons: [] });
+  sh.start();
+  const result = await sh.result;
+  closeModal("done");
+  await p;
+  return result;
 }
 
 async function playGetaway(cops) {
@@ -587,7 +935,7 @@ async function playGetaway(cops) {
   let result = null;
   const done = showModal({
     title: "Run for it!", image: "getaway", content: ctl.el,
-    text: state.car ? `<p>You sprint for your ${G.carById(state.car).name}.</p>` : "<p>You bolt down an alley. There's a fence ahead...</p>",
+    text: G.carEscape(state) ? `<p>You sprint for your ${G.carById(state.car).name}.</p>` : "<p>You bolt down an alley. There's a fence ahead...</p>",
     buttons: [{ label: "Jump!", value: "jump", kind: "primary", onClick: () => { result = ctl.stop(); } }],
   });
   ctl.start();
@@ -644,7 +992,7 @@ function showTitle() {
   $("#btn-continue").hidden = !(saved && !saved.over);
   const scores = loadScores();
   $("#highscores").innerHTML = scores.length
-    ? scores.map((x) => `<li><span></span><b>${escapeHtml(x.name)} <small class="muted">${x.days ?? 30}d</small></b><span>${x.dead ? "☠ " : ""}${money(x.score)}</span></li>`).join("")
+    ? scores.map((x) => `<li><span></span><b>${escapeHtml(x.name)} <small class="muted">${x.days ?? 30}d</small></b><span>${x.dead ? "(dead) " : ""}${money(x.score)}</span></li>`).join("")
     : "<li class=muted>No scores yet.</li>";
 }
 
@@ -672,35 +1020,31 @@ $("#btn-new").addEventListener("click", () => {
 });
 $("#btn-continue").addEventListener("click", () => { state = loadSave(); if (state) showGame(); });
 $("#btn-menu").addEventListener("click", () => { if (!busy) { save(); state = null; showTitle(); } });
+$("#btn-phone").addEventListener("click", () => openPhone());
 $("#btn-howto").addEventListener("click", () => showModal({
   title: "How to play",
   text: `<ul class="howto">
     <li>Each subway ride takes a day. Pick a game length of ${CONFIG.lengthOptions.join(", ")} days on the title screen.</li>
-    <li>The price history chart shows every price you've seen for each drug. Click a drug name in the market to jump to it.</li>
-    <li>Prices change every time you arrive somewhere. Buy low, travel, sell high.</li>
-    <li>Your debt grows ${CONFIG.debtInterest * 100}% a day. Pay the loan shark in the Bronx as soon as you can.</li>
-    <li>The bank (also in the Bronx) keeps your cash safe from muggers and pays ${CONFIG.bankInterest * 100}% a day.</li>
-    <li>Your coat limits how much you can carry. Guns take up ${CONFIG.gunCapacity} pockets each.</li>
-    <li>The more you carry, the more likely the cops are to stop you. Run, fight (with a gun from the Brooklyn gun shop), or surrender your stash. If you're carrying no drugs, you can just wait and let them search you.</li>
-    <li>Get patched up by the doctor in Manhattan.</li>
-    <li>Buy a car in Queens for trunk space and faster getaways. Hire mules (extra space) and muscle (extra firepower) at the Ghetto hideout, but they want paying every day.</li>
-    <li>When you run from the cops, hit <b>Jump!</b> while the marker is in the green zone. Dead center is a guaranteed escape.</li>
-    <li>Buy tips from the informant in Central Park, buy a kevlar vest at the gun shop, and try your luck at the shell game on Coney Island.</li>
+    <li>Prices change every time you arrive somewhere. Buy low, travel, sell high. The price history chart shows every price you've seen.</li>
+    <li>Your debt grows ${CONFIG.debtInterest * 100}% a day. Pay the loan shark in the Bronx as soon as you can. The bank there keeps cash safe and pays ${CONFIG.bankInterest * 100}% a day.</li>
+    <li><b>Wanted level:</b> killing cops, winning shootouts and failed escapes raise it. More stars means more cops, more often, and at ${HEAT.noWaitStars}+ stars they won't let you go even when you're clean. It cools off every day, faster when you're abroad.</li>
+    <li><b>Cops:</b> run (hit Jump! in the green zone), fight (a shootout: click cops to shoot, R to reload), surrender your stash, or wait if you're clean.</li>
+    <li><b>Phone:</b> you'll meet contacts. Sal unlocks secret spots on the map, Ricky sets up flights, Dirk lowers your wanted level, Mama Rosa sells bulk. Any of them might scam you.</li>
+    <li><b>Flights</b> leave from the Queens airport. Each country sells one drug dirt cheap and has a unique shop. No bank, no guns, no car. Bring crew for an extra ticket each, and watch out for customs on the way home.</li>
+    <li><b>Crew:</b> hire mules and muscle at the Ghetto hideout. Upgrade them from the crew panel. They need wages every day and loyalty keeps mules from running off.</li>
+    <li>Cars (Queens), guns and vests (Brooklyn), the doctor (Manhattan), the informant (Central Park) and the shell game (Coney Island) are all there to help.</li>
     <li>Your score is cash + bank − debt on the last day.</li></ul>`,
 }));
 
 function renderLengthOptions() {
   $("#length-options").replaceChildren(...CONFIG.lengthOptions.map((n) => {
-    const b = document.createElement("button");
-    b.type = "button";
-    b.textContent = `${n} days`;
-    b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", String(n === gameLength));
-    b.addEventListener("click", () => {
+    const b = button(`${n} days`, "", () => {
       gameLength = n;
       localStorage.setItem("dopewars.length", String(n));
       renderLengthOptions();
     });
+    b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", String(n === gameLength));
     return b;
   }));
 }
