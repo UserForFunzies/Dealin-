@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Dope Wars: Street Hustle</title>
+  <meta name="description" content="Buy low, sell high, beat the loan shark's interest and dodge the cops. A browser remake of the classic Dope Wars." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=IBM+Plex+Mono:wght@400;600&display=swap" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <!-- Title screen -->
+  <section id="title-screen" class="screen" style="background-image: url('assets/title.webp')">
+    <div class="title-card">
+      <h1>Dope Wars</h1>
+      <p class="tagline">Street Hustle</p>
+      <p class="intro">You owe the loan shark <strong>$5,500</strong> at 10% interest a day. Pay it back, get rich, and stay ahead of the cops.</p>
+      <label class="name-field">Your name
+        <input id="player-name" maxlength="16" placeholder="Player" autocomplete="off" />
+      </label>
+      <div class="length-field">
+        <span>Game length</span>
+        <div id="length-options" class="seg" role="radiogroup" aria-label="Game length"></div>
+      </div>
+      <div class="title-buttons">
+        <button id="btn-new" class="btn primary big-ish">New game</button>
+        <button id="btn-continue" class="btn" hidden>Continue</button>
+        <button id="btn-howto" class="btn ghost">How to play</button>
+      </div>
+      <div class="scores">
+        <h2>High scores</h2>
+        <ol id="highscores"></ol>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main game -->
+  <section id="game-screen" class="screen" hidden>
+    <header class="topbar">
+      <div class="brand">Dope Wars</div>
+      <div class="chips">
+        <div class="chip" title="Day"><img src="assets/ui/icon-day.webp" alt="" /><div><span>Day</span><b id="s-day"></b></div></div>
+        <div class="chip cash" title="Cash on hand"><img src="assets/ui/icon-cash.webp" alt="" /><div><span>Cash</span><b id="s-cash"></b></div></div>
+        <div class="chip debt" title="What you owe the loan shark (10% a day)"><img src="assets/ui/icon-debt.webp" alt="" /><div><span>Debt</span><b id="s-debt"></b></div></div>
+        <div class="chip health" title="Health"><img src="assets/ui/icon-health.webp" alt="" /><div><span>Health</span><b id="s-health"></b><i class="bar"><i id="s-health-bar"></i></i></div></div>
+        <div class="chip wanted" title="Wanted level. Killing cops raises it; it cools off day by day."><img src="assets/ui/icon-wanted.webp" alt="" /><div><span>Wanted</span><b id="s-wanted"></b></div></div>
+      </div>
+      <div class="top-actions">
+        <button id="btn-phone" class="iconbtn" title="Phone (P)"><img src="assets/ui/icon-phone.webp" alt="" /><span>Phone</span><em id="phone-count" class="badge"></em></button>
+        <button id="btn-menu" class="iconbtn" title="Save and quit to the title screen"><img src="assets/ui/icon-menu.webp" alt="" /><span>Menu</span></button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <main>
+        <div id="hero" class="hero">
+          <div class="hero-head">
+            <h2 id="loc-name"></h2>
+            <div id="loadout" class="loadout"></div>
+          </div>
+          <div id="services" class="services"></div>
+        </div>
+
+        <section class="panel">
+          <div class="tabs" role="tablist" data-group="main">
+            <button role="tab" data-tab="market" aria-selected="true">Market</button>
+            <button role="tab" data-tab="history" aria-selected="false">Price history <kbd>H</kbd></button>
+          </div>
+          <div id="tab-market" class="tabpane">
+            <div id="market" class="market"></div>
+          </div>
+          <div id="tab-history" class="tabpane" hidden>
+            <div id="chart-tabs" class="seg small chart-tabs" role="tablist" aria-label="Drug"></div>
+            <div id="chart"></div>
+            <div id="chart-legend" class="legend"></div>
+            <p class="chart-note muted">Every price you've seen, by day and place. The shaded band is the normal price range. Hover a dot for details.</p>
+          </div>
+        </section>
+      </main>
+
+      <aside>
+        <section class="panel side">
+          <div class="tabs" role="tablist" data-group="side">
+            <button role="tab" data-tab="travel" aria-selected="true"><img src="assets/ui/icon-map.webp" alt="" />Travel</button>
+            <button role="tab" data-tab="crew" aria-selected="false"><img src="assets/ui/icon-crew.webp" alt="" />Crew <em id="crew-count" class="badge"></em></button>
+            <button role="tab" data-tab="log" aria-selected="false"><img src="assets/ui/icon-log.webp" alt="" />Log</button>
+          </div>
+          <div id="tab-travel" class="tabpane">
+            <p id="travel-title" class="pane-title"></p>
+            <div id="travel" class="travel"></div>
+          </div>
+          <div id="tab-crew" class="tabpane" hidden>
+            <p class="pane-title">Wages <b id="crew-wages"></b></p>
+            <div id="crew-list" class="crew-list"></div>
+          </div>
+          <div id="tab-log" class="tabpane" hidden>
+            <ul id="log" class="log"></ul>
+          </div>
+        </section>
+      </aside>
+    </div>
+  </section>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <!-- Generic modal -->
+  <dialog id="modal">
+    <div id="modal-img" class="modal-img"></div>
+    <div class="modal-body">
+      <h3 id="modal-title"></h3>
+      <div id="modal-text"></div>
+      <div id="modal-content"></div>
+      <p id="modal-error" class="error"></p>
+      <div id="modal-buttons" class="modal-buttons"></div>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/ui.js"></script>
+</body>
+</html>
